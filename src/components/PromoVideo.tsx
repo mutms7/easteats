@@ -20,26 +20,80 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [boosted, setBoosted] = useState(false);
   const [ctaVisible, setCtaVisible] = useState(false);
   const [reduced, setReduced] = useState(false);
   const userPaused = useRef(false);
+  // Sound is on by default; this only turns true when someone switches it off themselves.
+  const userMuted = useRef(false);
+  const audio = useRef<'pending' | 'boosted' | null>(null);
+  // Set once the browser refuses sound, so later plays stay muted until someone interacts instead of being refused again.
+  const soundBlocked = useRef(false);
+  const reducedRef = useRef(false);
+
+  // The track peaks near -3 dB but averages about -20 dB, so plain gain would clip. Compress it, add gain, then limit,
+  // which plays it roughly 8 dB louder without distortion. Web Audio only starts inside a click, tap or key press,
+  // and the video is only routed through it once the context is running, so it can never go silent.
+  function boostAudio() {
+    const element = video.current;
+    if (!element || audio.current) return;
+    const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Context) return;
+    audio.current = 'pending';
+    const context = new Context();
+    void context.resume().catch(() => undefined).then(() => {
+      if (context.state !== 'running') { audio.current = null; void context.close(); return; }
+      const compressor = new DynamicsCompressorNode(context, { threshold: -26, knee: 8, ratio: 4, attack: 0.004, release: 0.2 });
+      const gain = new GainNode(context, { gain: 2.5 });
+      const limiter = new DynamicsCompressorNode(context, { threshold: -2, knee: 0, ratio: 20, attack: 0.001, release: 0.08 });
+      context.createMediaElementSource(element).connect(compressor).connect(gain).connect(limiter).connect(context.destination);
+      element.volume = 1;
+      audio.current = 'boosted'; setBoosted(true);
+    });
+  }
+
+  // Browsers block sound until someone interacts with the page, so autoplay falls back to muted and the
+  // first click, tap or key press anywhere turns the sound on (unless it was the sound button itself).
+  useEffect(() => {
+    const unlock = (event: Event) => {
+      const element = video.current;
+      if (!element || (event.target instanceof Element && event.target.closest('[data-promo-sound]'))) return;
+      soundBlocked.current = false;
+      if (!userMuted.current && element.muted) element.muted = false;
+      if (!userMuted.current) boostAudio();
+    };
+    const events = ['pointerdown', 'keydown', 'touchend'] as const;
+    for (const name of events) window.addEventListener(name, unlock, { capture: true });
+    return () => { for (const name of events) window.removeEventListener(name, unlock, { capture: true }); };
+  }, []);
+
+  // Try with sound first; if the browser refuses, play muted instead of not at all.
+  function start(element: HTMLVideoElement) {
+    if (!element.paused) return Promise.resolve();
+    element.muted = userMuted.current || soundBlocked.current;
+    return element.play().catch(() => {
+      if (element.muted || userPaused.current || reducedRef.current) return;
+      soundBlocked.current = true; element.muted = true;
+      return element.play().catch(() => undefined);
+    });
+  }
 
   useEffect(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(preference.matches);
+    const update = () => { reducedRef.current = preference.matches; setReduced(preference.matches); };
     update();
     preference.addEventListener('change', update);
     return () => preference.removeEventListener('change', update);
   }, []);
 
-  // Autoplay (muted) only while at least half the player is on screen, and never with reduced motion.
+  // Autoplay only while at least half the player is on screen, and never with reduced motion.
   useEffect(() => {
     const element = video.current, box = frame.current;
     if (!element || !box) return;
     if (reduced) { element.pause(); return; }
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting && !userPaused.current && !element.ended) void element.play().catch(() => undefined);
+      if (entry.isIntersecting && !userPaused.current && !element.ended) void start(element);
       else if (!entry.isIntersecting && !element.paused) element.pause();
     }, { threshold: 0.5 });
     observer.observe(box);
@@ -63,7 +117,7 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
     const element = video.current;
     if (!element) return;
     if (element.ended || ended) { replay(); return; }
-    if (element.paused) { userPaused.current = false; void element.play().catch(() => undefined); }
+    if (element.paused) { userPaused.current = false; void start(element); }
     else { userPaused.current = true; element.pause(); }
   }
 
@@ -73,24 +127,26 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
     userPaused.current = false;
     element.currentTime = 0;
     setEnded(false); setCtaVisible(false);
-    void element.play().catch(() => undefined);
+    void start(element);
   }
 
   function toggleSound() {
     const element = video.current;
     if (!element) return;
     element.muted = !element.muted;
-    setMuted(element.muted);
+    userMuted.current = element.muted;
+    if (!element.muted) boostAudio();
   }
 
   // With reduced motion the player rests on the end card, so the link is there from the start.
   const showCta = ctaVisible || ended || (reduced && !playing);
   const state = ended ? 'ended' : playing ? 'playing' : 'paused';
-  return <section className="promo-video" aria-label="East Eats promo video" aria-description="A 7-second video: chopsticks lift glazed Korean fried chicken, a spoon lifts saucy tteokbokki, then the East Eats logo and a Try East Eats free button." data-state={state} data-cta={showCta} data-reduced-motion={reduced}>
+  return <section className="promo-video" aria-label="East Eats promo video" aria-description="A 7-second video: chopsticks lift glazed Korean fried chicken, a spoon lifts saucy tteokbokki, then the East Eats logo and a Try East Eats free button." data-state={state} data-cta={showCta} data-reduced-motion={reduced} data-audio={boosted ? 'boosted' : 'native'}>
     <div className="promo-frame" ref={frame}>
-      <video ref={video} className="promo-media" muted playsInline preload="metadata" poster={reduced ? '/videos/east-eats-promo-end.jpg' : '/videos/east-eats-promo-poster.jpg'} aria-hidden="true" tabIndex={-1}
+      <video ref={video} className="promo-media" playsInline preload="metadata" poster={reduced ? '/videos/east-eats-promo-end.jpg' : '/videos/east-eats-promo-poster.jpg'} aria-hidden="true" tabIndex={-1}
         onPlay={() => { setPlaying(true); setEnded(false); }}
         onPause={() => setPlaying(false)}
+        onVolumeChange={event => setMuted(event.currentTarget.muted)}
         onEnded={() => { setPlaying(false); setEnded(true); setCtaVisible(true); }}
         onTimeUpdate={event => setCtaVisible(event.currentTarget.currentTime >= PROMO_CTA_AT)}>
         <source src="/videos/east-eats-promo.mp4" type="video/mp4" />
@@ -99,7 +155,7 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
       {showCta && <a className="promo-cta" href="#get-started" onClick={event => { event.preventDefault(); onStart(); }}>Try East Eats free<ArrowIcon /></a>}
       <div className="promo-controls" role="group" aria-label="Promo video controls">
         <button type="button" className="promo-control" onClick={togglePlay} aria-label={ended ? 'Replay promo video' : playing ? 'Pause promo video' : 'Play promo video'}>{ended ? <ReplayIcon /> : playing ? <PauseIcon /> : <PlayIcon />}</button>
-        <button type="button" className="promo-control" onClick={toggleSound} aria-pressed={!muted} aria-label={muted ? 'Turn promo sound on' : 'Turn promo sound off'}><SoundIcon muted={muted} /></button>
+        <button type="button" className="promo-control" data-promo-sound onClick={toggleSound} aria-pressed={!muted} aria-label={muted ? 'Turn promo sound on' : 'Turn promo sound off'}><SoundIcon muted={muted} /></button>
       </div>
     </div>
   </section>;
