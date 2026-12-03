@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { normalizePlace, needsRefresh, refreshKey, FRESHNESS, ApifyClient, buildActorInput } from '../../src/server/data/index.ts';
-import { processRefreshJobs, reconcileWebhook, safeSecretEqual, sourceHash, type Rpc, type WorkerDependencies } from '../../supabase/functions/_shared/worker.ts';
+import { failureReason, processRefreshJobs, reconcileWebhook, safeSecretEqual, sourceHash, type Rpc, type WorkerDependencies } from '../../supabase/functions/_shared/worker.ts';
+import { TasteError } from '../../src/server/taste/claude.ts';
 
 const place = { placeId:'place-1',title:'Test Noodle Shop',location:{lat:37.87,lng:-122.27},city:'Berkeley',address:'123 Fictional Street',url:'https://www.google.com/maps?cid=1',categories:['Chinese restaurant'],totalScore:3.2,reviewsCount:51,price:'$$',reviews:[{reviewId:'r1',text:'The handmade noodles are springy.',stars:5,name:'DO NOT SAVE',reviewerId:'private-person-id',publishedAtDate:'2026-10-01',reviewUrl:'https://www.google.com/maps/reviews/r1'},{reviewId:'r1',text:'Duplicate review',stars:5}] };
 
@@ -224,16 +225,22 @@ describe('durable worker',()=>{
     expect(calls.some(c=>c.name==='release_refresh_job')).toBe(true);
     expect(calls.find(c=>c.name==='claim_refresh_jobs')?.args?.p_limit).toBe(1);
   });
-  it('reserves a NEW model operation after a charged response fails validation',async()=>{
+  it('settles a failed analysis at what it cost, records why, and moves on instead of retrying the job',async()=>{
     const {deps,calls}=dependencies();
-    deps.extract=vi.fn(async(_reviews,options)=>{await options.onUsage({model:'claude-haiku-5-5',inputTokens:1000,outputTokens:100});throw new Error('invalid model output');});
-    await processRefreshJobs(deps);
+    deps.extract=vi.fn(async(_reviews,options)=>{await options.onUsage({model:'claude-haiku-5-5',inputTokens:1000,outputTokens:100});throw new TasteError('INVALID_RESPONSE','Taste provider returned an invalid interpretation. Please retry.','schema mismatch at observations.0.quote');});
+    expect(await processRefreshJobs(deps)).toEqual({processed:1,failed:0});
+    const charges=calls.filter(c=>c.name==='settle_usage'&&c.args?.p_id==='reservation1');
+    expect(charges).toHaveLength(1);expect(charges[0].args?.p_actual_usd).toBeCloseTo(.00015,10);
+    const hash=await sourceHash(normalizePlace(place)!.reviews,'v1','claude-haiku-5-5');
+    expect(calls.find(c=>c.name==='record_analysis_failure')?.args).toEqual({p_place_id:'place-1',p_review_ids:['r1'],p_source_hash:hash,p_reason:'INVALID_RESPONSE: schema mismatch at observations.0.quote'});
+    expect(calls.some(c=>c.name==='put_features')).toBe(false);
+    expect(calls.filter(c=>c.name==='retry_refresh_job')).toHaveLength(0);
+    // The job moved past this restaurant to the next one.
+    expect(calls.some(c=>c.name==='update_refresh_job'&&c.args?.p_status==='ingesting'&&c.args?.p_offset===1)).toBe(true);
+    // A later run is a new paid operation with its own reservation, never a reuse of a settled one.
     await processRefreshJobs(deps);
     const paid=calls.filter(c=>c.name==='reserve_usage'&&c.args?.p_provider==='anthropic');
-    expect(paid).toHaveLength(2);
-    expect(paid[0].args?.p_operation).not.toBe(paid[1].args?.p_operation);
-    expect(calls.filter(c=>c.name==='settle_usage'&&c.args?.p_id==='reservation1')).toHaveLength(0);
-    expect(calls.filter(c=>c.name==='retry_refresh_job')).toHaveLength(2);
+    expect(paid).toHaveLength(2);expect(paid[0].args?.p_operation).not.toBe(paid[1].args?.p_operation);
   });
   it.each([{inputTokens:100_000,expected:.0105},{inputTokens:100_001,expected:.0525005}])('accounts for the Haiku long-input pricing threshold at $inputTokens tokens',async({inputTokens,expected})=>{
     const {deps,calls}=dependencies();
@@ -258,19 +265,25 @@ describe('durable worker',()=>{
     expect(deps.apify.dataset).toHaveBeenCalledWith('dataset1',0,1);
     expect(deps.extract).toHaveBeenCalledWith(expect.any(Array),expect.objectContaining({timeoutMs:25_000}));
   });
-  it('keeps the complete reservation when one chunk reports usage but another has an unknown outcome',async()=>{
+  it('settles reported plus ceiling-estimated spending when one chunk has an unknown outcome',async()=>{
     const {deps,calls}=dependencies();
     deps.extract=vi.fn(async(_reviews,options)=>{
       await options.onUsage({model:'claude-haiku-5-5',inputTokens:1000,outputTokens:1000});
-      const error=new Error('Taste interpretation could not connect.');
-      Object.assign(error,{code:'PROVIDER'});
-      throw error;
+      await options.onUsage({model:'claude-haiku-5-5',inputTokens:20_000,outputTokens:6144,estimated:true});
+      throw new TasteError('PROVIDER','Taste interpretation could not connect. Your answers have not been discarded.','timed out after 25s');
     });
-    const result=await processRefreshJobs(deps);
-    expect(result).toEqual({processed:0,failed:1});
+    expect(await processRefreshJobs(deps)).toEqual({processed:1,failed:0});
     expect(calls.find(c=>c.name==='reserve_usage'&&c.args?.p_provider==='anthropic')?.args?.p_reserved_usd).toBe(.1);
-    expect(calls.filter(c=>c.name==='settle_usage'&&c.args?.p_id==='reservation1')).toHaveLength(0);
-    expect(calls.some(c=>c.name==='record_refresh_error'&&c.args?.p_code==='PROVIDER')).toBe(true);
+    const charges=calls.filter(c=>c.name==='settle_usage'&&c.args?.p_id==='reservation1');
+    expect(charges).toHaveLength(1);expect(charges[0].args?.p_actual_usd).toBeCloseTo((21_000*.1+7144*.5)/1_000_000,10);
+    expect(calls.find(c=>c.name==='record_analysis_failure')?.args?.p_reason).toBe('PROVIDER: timed out after 25s');
+    expect(calls.some(c=>c.name==='record_refresh_error')).toBe(false);
+  });
+  it('redacts secrets from recorded failure reasons and caps their length',()=>{
+    const reason=failureReason(new TasteError('PROVIDER','x','HTTP 401 authentication_error: bad key sk-ant-api03-abc_DEF apify_api_XYZ sb_secret_123 Bearer eyJhbGciOi'));
+    expect(reason).toBe('PROVIDER: HTTP 401 authentication_error: bad key [redacted] [redacted] [redacted] Bearer [redacted]');
+    expect(failureReason(new Error('a'.repeat(500)))).toHaveLength(300);
+    expect(failureReason('not an error')).toBe('Unknown failure');
   });
   it('keeps the reservation when a completed extraction supplies no usage information',async()=>{
     const {deps,calls}=dependencies();

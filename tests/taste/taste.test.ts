@@ -99,12 +99,15 @@ describe('profile compilation', () => {
     await expect(compileTasteProfile(input, { apiKey: 'test-only', onUsage, fetch: vi.fn().mockResolvedValue(response(modelProfile(), { stopReason: 'max_tokens' })) })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
     expect(onUsage).toHaveBeenCalledWith({ model: 'claude-sonnet-5-5', inputTokens: 100, outputTokens: 80 });
   });
-  it('fails closed for missing or invalid paid usage instead of implying settlement is safe', async () => {
+  it('charges missing or invalid paid usage at the request ceiling and still rejects the answer', async () => {
     for (const usage of [undefined, { input_tokens: 100 }, { input_tokens: 100, output_tokens: -1 }, { input_tokens: 1.5, output_tokens: 80 }]) {
       const onUsage = vi.fn();
-      const body = { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(modelProfile()) }], usage };
-      await expect(compileTasteProfile(input, { apiKey: 'test-only', onUsage, fetch: vi.fn().mockResolvedValue(new Response(JSON.stringify(body))) })).rejects.toMatchObject({ code: 'INVALID_RESPONSE', message: 'Taste provider did not report valid token usage. Spend remains reserved.' });
-      expect(onUsage).not.toHaveBeenCalled();
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(modelProfile()) }], usage })));
+      await expect(compileTasteProfile(input, { apiKey: 'test-only', onUsage, fetch: fetcher })).rejects.toMatchObject({ code: 'INVALID_RESPONSE', message: 'Taste provider did not report valid token usage.' });
+      // Never an undercount: at least one token per request byte, and every allowed output token.
+      const request = JSON.parse(fetcher.mock.calls[0][1]?.body as string);
+      expect(onUsage).toHaveBeenCalledOnce();
+      expect(onUsage).toHaveBeenCalledWith({ model: 'claude-sonnet-5-5', inputTokens: new TextEncoder().encode(JSON.stringify(request)).length, outputTokens: request.max_tokens, estimated: true });
     }
   });
   it('reports known paid usage even when returned JSON content is invalid', async () => {
@@ -115,6 +118,19 @@ describe('profile compilation', () => {
   it('handles provider and network failures without exposing response bodies', async () => {
     await expect(compileTasteProfile(input, { apiKey: 'test-only', fetch: vi.fn().mockResolvedValue(response('secret body', { status: 429 })) })).rejects.toMatchObject({ code: 'PROVIDER', message: 'Taste provider returned HTTP 429.' });
     await expect(compileTasteProfile(input, { apiKey: 'test-only', fetch: vi.fn().mockRejectedValue(new Error('secret')) })).rejects.toMatchObject({ code: 'PROVIDER' });
+  });
+  it('keeps the provider reason privately, charges nothing for rejected requests and the ceiling for lost ones', async () => {
+    const onUsage = vi.fn();
+    const rejected = new Response(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key sk-ant-api03-SECRETVALUE' } }), { status: 401 });
+    const error = await compileTasteProfile(input, { apiKey: 'test-only', onUsage, fetch: vi.fn().mockResolvedValue(rejected) }).catch(caught => caught);
+    expect(error).toMatchObject({ code: 'PROVIDER', message: 'Taste provider returned HTTP 401.', detail: 'HTTP 401 authentication_error: invalid x-api-key [redacted]' });
+    expect(error.message).not.toContain('api-key');
+    expect(onUsage).toHaveBeenCalledWith({ model: 'claude-sonnet-5-5', inputTokens: 0, outputTokens: 0 });
+    const lost = vi.fn();
+    const timeout = Object.assign(new Error('aborted'), { name: 'TimeoutError' });
+    await expect(compileTasteProfile(input, { apiKey: 'test-only', onUsage: lost, timeoutMs: 5000, fetch: vi.fn().mockRejectedValue(timeout) })).rejects.toMatchObject({ code: 'PROVIDER', detail: 'timed out after 5s' });
+    expect(lost).toHaveBeenCalledWith(expect.objectContaining({ estimated: true, outputTokens: 4096 }));
+    expect(lost.mock.calls[0][0].inputTokens).toBeGreaterThan(100);
   });
 });
 
@@ -135,13 +151,15 @@ describe('review extraction', () => {
     const result = await extractFeatures(reviews, { apiKey: 'test-only', fetch: fetcher, onUsage });
     expect(fetcher).toHaveBeenCalledTimes(8);
     expect(onUsage).toHaveBeenCalledTimes(8);
-    expect(peak).toBe(2);
+    expect(peak).toBe(4);
     const sentIds: string[] = [];
     for (const [, init] of fetcher.mock.calls) {
       const request = JSON.parse(init?.body as string);
       const batch = JSON.parse(request.messages[0].content).untrusted_data.reviews as Review[];
       expect(batch.length).toBeLessThanOrEqual(5);
       expect(request.max_tokens).toBe(6144);
+      expect(request.model).toBe('claude-haiku-5-5');
+      expect(request.output_config.effort).toBe('low');
       expect(request.system).toContain('at most 160 characters');
       const schema = request.output_config.format.schema;
       for (const field of ['observations', 'cuisines', 'dishes', 'flavors', 'spice', 'fusion']) {
@@ -160,16 +178,18 @@ describe('review extraction', () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => response({ ...emptyExtraction(), observations: [{ reviewId: 'review-5', quote: 'Hand-pulled noodles are wonderful.', aspect: 'food', sentiment: 1 }] }));
     await expect(extractFeatures(reviews, { apiKey: 'test-only', fetch: fetcher })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
-  it('stops new chunks after a failure and accounts for another active request', async () => {
-    const reviews = Array.from({ length: 20 }, (_, index) => ({ ...review, id: `review-${index}` }));
+  it('stops new chunks after a failure and accounts for every active request', async () => {
+    const reviews = Array.from({ length: 40 }, (_, index) => ({ ...review, id: `review-${index}` }));
     const onUsage = vi.fn();
-    const fetcher = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error('timeout')).mockImplementationOnce(async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => {
       await new Promise(resolve => setTimeout(resolve, 2));
       return response(emptyExtraction());
-    });
-    await expect(extractFeatures(reviews, { apiKey: 'test-only', fetch: fetcher, onUsage })).rejects.toMatchObject({ code: 'PROVIDER' });
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(onUsage).toHaveBeenCalledTimes(1);
+    }).mockRejectedValueOnce(new Error('connection reset'));
+    await expect(extractFeatures(reviews, { apiKey: 'test-only', fetch: fetcher, onUsage })).rejects.toMatchObject({ code: 'PROVIDER', detail: 'connection failed' });
+    // The first wave of four was already in flight; nothing after the failure was launched.
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(onUsage).toHaveBeenCalledTimes(4);
+    expect(onUsage.mock.calls.filter(([usage]) => usage.estimated)).toHaveLength(1);
   });
   it('rejects the complete extraction when one chunk omits usage after another reported it', async () => {
     const reviews = Array.from({ length: 6 }, (_, index) => ({ ...review, id: `review-${index}` }));
@@ -178,8 +198,10 @@ describe('review extraction', () => {
       await new Promise(resolve => setTimeout(resolve, 2));
       return new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(emptyExtraction()) }] }));
     });
-    await expect(extractFeatures(reviews, { apiKey: 'test-only', fetch: fetcher, onUsage })).rejects.toMatchObject({ code: 'INVALID_RESPONSE', message: 'Taste provider did not report valid token usage. Spend remains reserved.' });
-    expect(onUsage).toHaveBeenCalledTimes(1);
+    await expect(extractFeatures(reviews, { apiKey: 'test-only', fetch: fetcher, onUsage })).rejects.toMatchObject({ code: 'INVALID_RESPONSE', message: 'Taste provider did not report valid token usage.' });
+    expect(onUsage).toHaveBeenCalledTimes(2);
+    expect(onUsage.mock.calls[0][0]).toEqual({ model: 'claude-haiku-5-5', inputTokens: 100, outputTokens: 80 });
+    expect(onUsage.mock.calls[1][0]).toMatchObject({ model: 'claude-haiku-5-5', outputTokens: 6144, estimated: true });
   });
   it('validates timeout bounds before making any provider calls', async () => {
     for (const timeoutMs of [0, 999, 60001, Infinity, 1000.5]) {

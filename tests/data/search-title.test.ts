@@ -33,9 +33,13 @@ describe('once-only metered saved search titles',()=>{
   vi.stubEnv('ANTHROPIC_API_KEY','');await nameSavedSearch(client,id,input,items);await nameSavedSearch(client,id,input,items);
   expect(updates).toEqual([{title:'Sushi in Berkeley',title_status:'fallback'}]);expect(budget.reserve).not.toHaveBeenCalled();expect(provider).not.toHaveBeenCalled();
  });
- it('keeps unknown transport spend reserved and does not retry a failed naming attempt',async()=>{
+ it('settles unknown transport spend at the request ceiling and does not retry a failed naming attempt',async()=>{
   provider.mockRejectedValue(new Error('transport timeout'));await nameSavedSearch(client,id,input,items);await nameSavedSearch(client,id,input,items);
-  expect(provider).toHaveBeenCalledOnce();expect(budget.settle).not.toHaveBeenCalled();expect(updates[0].title_status).toBe('fallback');
+  expect(provider).toHaveBeenCalledOnce();expect(updates[0].title_status).toBe('fallback');
+  // Never an undercount: every request byte as an input token, and all 128 allowed output tokens.
+  const bytes=new TextEncoder().encode(provider.mock.calls[0][1].body).length;
+  expect(budget.settle).toHaveBeenCalledOnce();expect(budget.settle.mock.calls[0][0]).toEqual({id:'reservation'});
+  expect(budget.settle.mock.calls[0][1]).toBeCloseTo((bytes*.1+128*.5)/1_000_000,10);
  });
  it('accounts for returned usage even if the generated title is invalid',async()=>{
   provider.mockResolvedValue(Response.json({stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify({title:'<invalid>'})}],usage:{input_tokens:200,output_tokens:20}}));
