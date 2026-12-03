@@ -1,4 +1,5 @@
 import type {Restaurant} from './contracts.ts';
+import {selfDescribed} from './self-described.ts';
 
 // Product groups, kept separate from cultural/regional cuisine labels.
 // Google Places also distinguishes dish-based types (sushi, ramen, barbecue)
@@ -84,6 +85,7 @@ const dishDefinitions:Definition[] = [
 const NEVER_GUESSED_DISHES=new Set(['dim-sum','hand-pulled','skewers','congee','teppanyaki']);
 // Cafes, bakeries, tea and dessert shops and other one-thing places are never guessed to serve a meal dish.
 const SPECIALIST=/caf[eé]|bakery|bakeshop|dessert|\btea\b|coffee|juice|fruit|hot ?dog|snack|sandwich|\bdeli\b|poke|bubble|bingsu/i;
+const INDO_CHINESE=/\b(?:indo|indo chinese|indian chinese|desi chinese|indian|pakistani|nepalese|nepali|bangladeshi|sri lankan|chettinad|kerala|tandoor|masala)\b/;
 const AMBIGUOUS_CUISINE_FOODS=new Set<FoodType>(['hot-pot','dumplings','bubble-tea']);
 // The script of a place's own name says something about its cuisine; Han characters alone don't (Chinese or Japanese).
 const scriptCuisines=(name:string)=>[/\p{Script=Hangul}/u.test(name)?'Korean':'',/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(name)?'Japanese':'',/\p{Script=Thai}/u.test(name)?'Thai':''].filter(Boolean);
@@ -124,20 +126,22 @@ export function positiveFoodText(value:string):string {
 }
 export function hasPositiveFoodMention(quote:string,tag:string):boolean{return contains(normalize(positiveFoodText(quote)),normalize(tag));}
 
-type ClassifiedInput=Pick<Restaurant,'name'|'cuisines'|'features'> & {foodTypes?:string[];listingCategories?:string[]};
+type ClassifiedInput=Pick<Restaurant,'name'|'cuisines'|'features'> & {id?:string;foodTypes?:string[];listingCategories?:string[]};
+// What the listing says about itself: Google's categories plus the restaurant's own words where we have them.
+const listingWords=(restaurant:ClassifiedInput)=>[...(restaurant.listingCategories??[]),...selfDescribed(restaurant.id)];
 function validatedTags(restaurant:ClassifiedInput,tags:string[]){
   const features=restaurant.features;
   const evidence=(features?.evidence??[]).filter(item=>item.aspect==='food'||item.aspect==='fusion').map(item=>positiveFoodText(item.text));
   return tags.filter(tag=>!features?.evidence.length||evidence.some(quote=>contains(normalize(quote),normalize(tag))));
 }
 function cuisineSources(restaurant:ClassifiedInput){
-  return normalize([restaurant.name,...restaurant.cuisines,...(restaurant.listingCategories??[]),...validatedTags(restaurant,restaurant.features?.cuisines??[])].join(' '));
+  return normalize([restaurant.name,...restaurant.cuisines,...listingWords(restaurant),...validatedTags(restaurant,restaurant.features?.cuisines??[])].join(' '));
 }
 function sources(restaurant:ClassifiedInput){
   const features=restaurant.features;
   const evidence=(features?.evidence??[]).filter(item=>item.aspect==='food'||item.aspect==='fusion').map(item=>positiveFoodText(item.text));
   const tags=validatedTags(restaurant,[...(features?.cuisines??[]),...(features?.dishes??[])]);
-  return normalize([restaurant.name,...restaurant.cuisines,...(restaurant.listingCategories??[]),...tags,...evidence].join(' '));
+  return normalize([restaurant.name,...restaurant.cuisines,...listingWords(restaurant),...tags,...evidence].join(' '));
 }
 export function classifyRestaurant(restaurant:ClassifiedInput):{cuisines:string[];foodTypes:FoodType[]} {
   let text=sources(restaurant);
@@ -149,6 +153,8 @@ export function classifyRestaurant(restaurant:ClassifiedInput):{cuisines:string[
   // A listing that names no cuisine but is built around a dish ("Pho 99", "Sushi House") belongs to that dish's cuisine.
   if(![...cuisines].some(cuisine=>cuisine!=='Fusion'))for(const def of [...scan(cuisineText,dishDefinitions),...scan(cuisineText,foodDefinitions)])if(def.cuisine)cuisines.add(def.cuisine);
   if(restaurant.features?.fusion)cuisines.add('Fusion');
+  // Indo-Chinese places (Hakka chilli chicken, Manchurian) are their own cuisine, so a Chinese search leaves them out.
+  if(INDO_CHINESE.test(cuisineText))cuisines.delete('Chinese');
   const foodTypes=new Set<FoodType>(foods.map(def=>def.id as FoodType));
   for(const def of dishes)if(def.foodType)foodTypes.add(def.foodType);
   // Korean chicken shops ("Chicken Plus", "Kim's Kitchen (Halal Chicken)") are fried chicken places.
@@ -197,7 +203,8 @@ function searchMatch(restaurant:ClassifiedInput,input:SearchInput):SearchMatch|n
   // bring in every grill) or the cuisine filter.
   const namedFoodTypes=[...intent.namedFoodTypes,...explicitFood.namedFoodTypes];
   const cuisineUnknown=foodTypes.length>0&&foodTypes.every(type=>AMBIGUOUS_CUISINE_FOODS.has(type))&&!classification.cuisines.length;
-  const cuisineConfirmed=intent.cuisines.every(cuisine=>classification.cuisines.includes(cuisine));
+  // "Hakka" names a style that Indo-Chinese places share, so the Hakka evidence is enough without a Chinese label.
+  const cuisineConfirmed=intent.cuisines.every(cuisine=>classification.cuisines.includes(cuisine)||cuisine==='Chinese'&&intent.regions.includes('hakka'));
   if(!cuisineConfirmed&&!cuisineUnknown||!explicitCuisine.cuisines.every(cuisine=>classification.cuisines.includes(cuisine))||!namedFoodTypes.every(type=>classification.foodTypes.includes(type)))return null;
   const text=sources(restaurant),foundDishes=scan(text,dishDefinitions).map(def=>def.id);
   const foundRegions=[...scan(text,regionDefinitions).map(def=>def.id),...(foundDishes.includes('dim-sum')?['cantonese']:[])];
@@ -209,7 +216,7 @@ function searchMatch(restaurant:ClassifiedInput,input:SearchInput):SearchMatch|n
   for(const dish of dishes){
     if(foundDishes.includes(dish))continue;
     const def=dishById.get(dish);
-    const general=!classification.foodTypes.length&&!foundDishes.length&&!SPECIALIST.test([restaurant.name,...(restaurant.listingCategories??[])].join(' '));
+    const general=!classification.foodTypes.length&&!foundDishes.length&&!SPECIALIST.test([restaurant.name,...listingWords(restaurant)].join(' '));
     if(!def?.foodType||!def.cuisine||NEVER_GUESSED_DISHES.has(dish)||!classification.cuisines.includes(def.cuisine)||!(general||classification.foodTypes.includes(def.foodType))||foundDishes.some(other=>dishById.get(other)?.foodType===def.foodType))return null;
     dishGuessed=true;
   }
@@ -219,7 +226,7 @@ function searchMatch(restaurant:ClassifiedInput,input:SearchInput):SearchMatch|n
   if(intent.kind==='name'){
     // A plain-word search matches the name first, then what the listing itself says ("Vegetarian restaurant",
     // "Halal restaurant"), never a stray word in a review.
-    const listing=normalize([restaurant.name,...restaurant.cuisines,...(restaurant.listingCategories??[]),...validatedTags(restaurant,restaurant.features?.dishes??[])].join(' '));
+    const listing=normalize([restaurant.name,...restaurant.cuisines,...listingWords(restaurant),...validatedTags(restaurant,restaurant.features?.dishes??[])].join(' '));
     if(!intent.nameTokens.every(token=>contains(listing,token)))return null;
     return {cuisineConfirmed:true,dishGuessed,nameHit:intent.nameTokens.every(token=>contains(name,token))};
   }
@@ -241,7 +248,7 @@ export function restaurantSearchRelevance(restaurant:ClassifiedInput,input:Searc
   if(!foodTypes.length&&!dishes.length)return intent.kind==='name'?match.nameHit?2:1:0;
   // Persisted foodTypes can be derived from reviews. Strip those and features
   // to distinguish an actual listing match from an incidental review mention.
-  const listing={name:restaurant.name,cuisines:restaurant.cuisines,listingCategories:restaurant.listingCategories,features:null};
+  const listing={id:restaurant.id,name:restaurant.name,cuisines:restaurant.cuisines,listingCategories:restaurant.listingCategories,features:null};
   const classified=classifyRestaurant(listing),listedDishes=scan(sources(listing),dishDefinitions).map(def=>def.id);
   let tier=foodTypes.every(type=>classified.foodTypes.includes(type))&&dishes.every(dish=>listedDishes.includes(dish))?2:1;
   if(!match.cuisineConfirmed)tier-=.5;

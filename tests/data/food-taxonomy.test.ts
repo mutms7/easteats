@@ -208,3 +208,29 @@ describe('search coverage across cuisines, regions and dishes',()=>{
     expect(matchRestaurantSearch(restaurant('Great China',['Chinese'],{features:features({evidence:[{id:'r',aspect:'food',text:'Not great for vegetarian friends.',sourceUrl:'https://example.com/r'}]})}),{query:'vegetarian'})).toBe(false);
   });
 });
+
+describe('Indo-Chinese places and self-described cuisines',()=>{
+  const withId=(id:string,name:string,cuisines:string[],listingCategories:string[])=>({...restaurant(name,cuisines,{listingCategories}),id});
+  it('leaves Indo-Chinese places out of a Chinese search but keeps them for Hakka',()=>{
+    const masala=restaurant('Masala Tandoor – Indian Grill and Bar',['Chinese'],{listingCategories:['Indian restaurant','Chinese restaurant','Hakka restaurant']});
+    const indo=restaurant('Indo Hakka Corner',['Chinese'],{listingCategories:['Restaurant']});
+    const swagat=withId('ChIJRYaqegb3K4gRZl49Hdqi7gI','Swagat Hakka Street',['Chinese','Fusion'],['Asian fusion restaurant']);
+    for(const place of [masala,indo,swagat]){
+      expect(matchRestaurantSearch(place,{query:'chinese'})).toBe(false);
+      expect(matchRestaurantSearch(place,{query:'',cuisine:'Chinese'})).toBe(false);
+      expect(matchRestaurantSearch(place,{query:'hakka'})).toBe(true);
+    }
+    expect(matchRestaurantSearch(restaurant('Great China',['Chinese'],{listingCategories:['Chinese restaurant']}),{query:'chinese'})).toBe(true);
+  });
+  it('uses a restaurant’s own words where Google gives no cuisine',()=>{
+    const kingPot=withId('ChIJLUfFCgDzK4gREbfxBLuShLw','King Pot',[],['Restaurant']);
+    expect(hasAsianDishEvidence(kingPot)).toBe(true);
+    expect(matchRestaurantSearch(kingPot,{query:'hot pot'})).toBe(true);
+    expect(matchRestaurantSearch(kingPot,{query:'chinese hot pot'})).toBe(true);
+    const kaokao=withId('ChIJwbTHKkp9hYAR18ekgDc5p9U','KAOKAO Grill',[],[]);
+    expect(classifyRestaurant(kaokao).cuisines).toContain('Chinese');
+    expect(matchRestaurantSearch(kaokao,{query:'chinese bbq'})).toBe(true);
+    // The same name without that place's id gets nothing extra.
+    expect(hasAsianDishEvidence(restaurant('King Pot',[],{listingCategories:['Restaurant']}))).toBe(false);
+  });
+});
