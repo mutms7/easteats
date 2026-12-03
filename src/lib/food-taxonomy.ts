@@ -26,7 +26,7 @@ const cuisineDefinitions:Definition[] = [
 const foodDefinitions:Definition[] = [
   {id:'sushi',aliases:['sushi','makis','maki','nigiri','寿司','壽司','すし','스시','초밥'],cuisine:'Japanese'},
   {id:'noodles',aliases:['noodle','noodles','vermicelli','lo mein','chow mein','chow fun','lamian','japchae','laksa','拉面','拉麵','米粉','河粉','炒面','炒麵','面馆','麵館','국수','ก๋วยเตี๋ยว']},
-  {id:'hot-pot',aliases:['hot pot','hot pots','hotpot','hotpots','shabu shabu','huo guo','huoguo','sukiyaki','火锅','火鍋','しゃぶしゃぶ','샤브샤브']},
+  {id:'hot-pot',aliases:['hot pot','hot pots','hotpot','hotpots','shabu shabu','huo guo','huoguo','sukiyaki','malatang','mala tang','火锅','火鍋','麻辣烫','麻辣燙','しゃぶしゃぶ','샤브샤브']},
   {id:'rice',aliases:['rice','fried rice','rice bowl','rice bowls','donburi','bibimbap','onigiri','congee','粥','炒飯','炒饭','丼','비빔밥','주먹밥']},
   {id:'dumplings',aliases:['dumpling','dumplings','gyoza','jiaozi','wonton','wontons','mandu','momo','momos','xiao long bao','xiaolongbao','dim sum','饺子','餃子','小笼包','小籠包','点心','點心','만두']},
   {id:'bbq',aliases:['bbq','barbecue','barbeque','barbecued','grill','grilled','yakiniku','yakitori','bulgogi','烧烤','燒烤','烤肉','焼肉','焼き鳥','불고기','바비큐']},
@@ -114,7 +114,7 @@ export function classifyRestaurant(restaurant:ClassifiedInput):{cuisines:string[
 }
 export function hasAsianDishEvidence(restaurant:ClassifiedInput):boolean {
   const text=sources(restaurant);
-  return scan(text,dishDefinitions).length>0||scan(text,foodDefinitions).some(def=>def.id==='sushi'||def.id==='bubble-tea')
+  return scan(text,dishDefinitions).length>0||scan(text,foodDefinitions).some(def=>def.id==='sushi'||def.id==='bubble-tea'||def.id==='hot-pot')
     ||['gyoza','jiaozi','mandu','xiaolongbao','xiao long bao','shabu shabu','yakiniku','yakitori','karaage','bingsu','kakigori','lamian','japchae','寿司','壽司','拉面','拉麵','火锅','火鍋','饺子','餃子','小笼包','小籠包','냉면','국수'].some(alias=>contains(text,normalize(alias)));
 }
 
@@ -136,9 +136,13 @@ export function matchRestaurantSearch(restaurant:ClassifiedInput,input:{query?:s
   const classification=classifyRestaurant(restaurant),intent=restaurantSearchIntent(input.query??'');
   const explicitCuisine=restaurantSearchIntent(input.cuisine??'');
   const explicitFood=restaurantSearchIntent(input.foodType??'');
-  const cuisines=[...intent.cuisines,...explicitCuisine.cuisines];
   const foodTypes=[...intent.foodTypes,...explicitFood.foodTypes];
-  if(!cuisines.every(cuisine=>classification.cuisines.includes(cuisine))||!foodTypes.every(type=>classification.foodTypes.includes(type)))return false;
+  // A cuisine typed alongside a food or dish ("Chinese hot pot") can't rule out a place whose listing names no
+  // cuisine at all; the food still has to match, and confirmed cuisines rank first. A place listed under a
+  // different cuisine is still left out, and so is any place for a cuisine-only search or the cuisine filter.
+  const specific=foodTypes.length>0||intent.dishes.length+explicitFood.dishes.length>0;
+  const cuisineUnknown=specific&&!classification.cuisines.length;
+  if(!intent.cuisines.every(cuisine=>cuisineUnknown||classification.cuisines.includes(cuisine))||!explicitCuisine.cuisines.every(cuisine=>classification.cuisines.includes(cuisine))||!foodTypes.every(type=>classification.foodTypes.includes(type)))return false;
   const text=sources(restaurant),foundDishes=scan(text,dishDefinitions).map(def=>def.id);
   if(![...intent.dishes,...explicitFood.dishes].every(dish=>foundDishes.includes(dish)))return false;
   if(input.cuisine&&!explicitCuisine.cuisines.length&&!contains(text,normalize(input.cuisine)))return false;
@@ -158,5 +162,6 @@ export function restaurantSearchRelevance(restaurant:ClassifiedInput,input:{quer
   // to distinguish an actual listing match from an incidental review mention.
   const listing={name:restaurant.name,cuisines:restaurant.cuisines,listingCategories:restaurant.listingCategories,features:null};
   const classified=classifyRestaurant(listing),listedDishes=scan(sources(listing),dishDefinitions).map(def=>def.id);
-  return foodTypes.every(type=>classified.foodTypes.includes(type))&&dishes.every(dish=>listedDishes.includes(dish))?2:1;
+  const tier=foodTypes.every(type=>classified.foodTypes.includes(type))&&dishes.every(dish=>listedDishes.includes(dish))?2:1;
+  return intent.cuisines.every(cuisine=>classifyRestaurant(restaurant).cuisines.includes(cuisine))?tier:tier-.5;
 }

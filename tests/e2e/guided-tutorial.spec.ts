@@ -38,9 +38,15 @@ for (const width of [375, 1440]) {
       await new Promise<void>(resolve => { finishSearch = resolve; });
       await route.fulfill({ json: { items: [fixturePlace()], job: null, refreshing: false, searchPhase: 'complete', profileVersion: 1, dataMode: 'live' } });
     });
+    const saves: string[] = [];
+    await page.route('**/api/saved/*', route => { saves.push(`${route.request().method()} ${decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!)}`); return route.fulfill({ json: {} }); });
     await page.goto('/');
     const guide = page.locator('.tutorial-coach');
     await expect(guide).toHaveAttribute('data-step', '0');
+    // The whole tutorial is framed as a demo, so its first search isn't mistaken for a normal one.
+    await expect(page.locator('.demo-frame')).toBeVisible();
+    await expect(page.locator('.demo-badge')).toContainText('Demo');
+    await expect(guide).toContainText('Demo · 1 of 8');
     await expect(guide.getByRole('button', { name: 'Skip tutorial' })).toHaveCount(0);
     const skip = page.getByRole('button', { name: 'Skip tutorial', exact: true });
     await expect(skip).toHaveCSS('position', 'fixed');
@@ -81,6 +87,9 @@ for (const width of [375, 1440]) {
     await expect(guide).toHaveAttribute('data-step', '6');
     await expect(page.locator('.detail-dialog .restaurant-actions')).toHaveClass(/tutorial-target/);
     await expect(guide).toContainText('Eat here records your meal choice');
+    await expect(guide).toContainText('Anything you save during the demo is removed when it ends.');
+    await page.getByRole('dialog').getByRole('button', { name: /^Save/ }).first().click();
+    await expect.poll(() => saves).toEqual([`PUT ${fixturePlace().restaurant.id}`]);
     await expect(page.getByRole('dialog').getByRole('region', { name: 'Keep a place or choose your meal' })).toBeVisible();
     await expect(page.getByRole('dialog').getByRole('button', { name: 'Skip tutorial', exact: true })).toBeVisible();
     const back = page.getByRole('button', { name: 'Back to results', exact: true });
@@ -92,6 +101,11 @@ for (const width of [375, 1440]) {
     await page.getByRole('button', { name: 'Finish tutorial' }).click();
     await expect(guide).toHaveCount(0);
     expect(fixture.dismissed()).toBe(true);
+    // The practice save is undone and the demo framing ends with a clear message.
+    await expect.poll(() => saves).toEqual([`PUT ${fixturePlace().restaurant.id}`, `DELETE ${fixturePlace().restaurant.id}`]);
+    await expect(page.locator('.demo-frame')).toHaveCount(0);
+    await expect(page.locator('.demo-badge')).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'That’s the end of the demo.' })).toContainText('The place you saved during it was removed.');
     await expect(page.locator('.tutorial-target')).toHaveCount(0);
     expect(fixture.state.discover).toHaveLength(1);
     expect(fixture.state.discover[0].query).toBe('noodles');
@@ -112,3 +126,22 @@ test('skipping the craving keeps it optional and skipping the tour persists', as
   await expect(page.locator('.tutorial-coach')).toHaveCount(0);
   expect(fixture.state.discover).toHaveLength(0);
 });
+
+for (const width of [375, 1440]) {
+  test(`Use my location keeps the first step pointing at the location section at ${width}px`, async ({ page, context }) => {
+    await context.grantPermissions(['geolocation']);
+    await context.setGeolocation({ latitude: 43.4723, longitude: -80.5449 });
+    await page.setViewportSize({ width, height: 812 });
+    await guidedFixtures(page);
+    await page.goto('/');
+    const guide = page.locator('.tutorial-coach');
+    await expect(guide).toHaveAttribute('data-step', '0');
+    const before = (await guide.boundingBox())!;
+    await page.getByRole('button', { name: 'Use my location', exact: true }).click();
+    // The section is re-rendered with the location; the guide follows it instead of jumping to the corner.
+    await expect(page.locator('.search-composer .location-search')).toHaveClass(/tutorial-target/);
+    await expect.poll(async () => Math.round((await guide.boundingBox())!.y)).toBe(Math.round(before.y));
+    await expect(guide).toHaveAttribute('data-step', '0');
+  });
+}
+

@@ -177,6 +177,7 @@ export default function EastEatsApp() {
   const [savedPlaces, setSavedPlaces] = useState<Restaurant[]>([]);
   const [savingIds, setSavingIds] = useState<string[]>([]);
   const savingRef = useRef(new Set<string>());
+  const tutorialSaves = useRef(new Set<string>());
   const [selected, setSelected] = useState<RankedRestaurant | null>(null);
   const mounted = useRef(true);
   const bootVersion = useRef(0);
@@ -229,7 +230,16 @@ export default function EastEatsApp() {
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(''), 8000); return () => clearTimeout(timer); }, [toast]);
   async function dismissTutorial() {
     await request('/api/tutorial', {}, 'PUT');
+    // Places saved only because the tutorial asked are put back, so the real list starts clean.
+    const practice = [...tutorialSaves.current];
+    tutorialSaves.current.clear();
+    const removed: string[] = [];
+    for (const id of practice) {
+      try { await request(`/api/saved/${encodeURIComponent(id)}`, undefined, 'DELETE'); removed.push(id); } catch { /* It stays saved; they can remove it from Saved. */ }
+    }
+    if (removed.length) setSavedPlaces(places => places.filter(place => !removed.includes(place.id)));
     setShowTutorial(false); setSession(current => current ? { ...current, tutorialCompleted: true } : current);
+    setNotice(`That’s the end of the demo.${removed.length ? ' The place you saved during it was removed.' : ''} Your search stays in Your searches, and everything from here is yours.`);
   }
 
 
@@ -289,9 +299,13 @@ export default function EastEatsApp() {
     setError('');
     try {
       const data = await request<Session>('/api/session');
+      // Two session reads can overlap (a page restored from the back-forward cache, React's dev double
+      // mount). Only the one that moved the guest says so, so keep its message even if a newer read wins.
+      const adopted = 'You’re signed in. Your tastes, lists and likes from this device came with you.';
+      if (data.adopted && mounted.current && version !== bootVersion.current) { setNotice(adopted); return; }
       if (!mounted.current || version !== bootVersion.current) return;
       setSession(data); setShowTutorial(Boolean(data.user && data.tutorialCompleted === false)); setProfile(data.profile); setPersonalized(data.personalized ?? true); if(data.warning)setNotice(data.warning);
-      if (data.adopted) setNotice('You’re signed in. Your tastes, lists and likes from this device came with you.');
+      if (data.adopted) setNotice(adopted);
       // Signed out with a list still on this device: offer it back on the welcome screen.
       setDeviceList(data.user ? null : readDeviceCache());
       let draft: Favorite[] | null = null;
@@ -630,7 +644,7 @@ export default function EastEatsApp() {
     savingRef.current.add(restaurant.id); setSavingIds([...savingRef.current]);
     setError('');
     const isSaved = savedPlaces.some(place => place.id === restaurant.id);
-    try { await request(`/api/saved/${encodeURIComponent(restaurant.id)}`, undefined, isSaved ? 'DELETE' : 'PUT'); setSavedPlaces(places => isSaved ? places.filter(place => place.id !== restaurant.id) : places.some(place => place.id === restaurant.id) ? places : [...places, restaurant]); setNotice(isSaved ? `${restaurant.name} removed from Saved.` : `${restaurant.name} saved.`); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save this place.'); } finally { savingRef.current.delete(restaurant.id); setSavingIds([...savingRef.current]); }
+    try { await request(`/api/saved/${encodeURIComponent(restaurant.id)}`, undefined, isSaved ? 'DELETE' : 'PUT'); if (showTutorial && !isSaved) tutorialSaves.current.add(restaurant.id); else tutorialSaves.current.delete(restaurant.id); setSavedPlaces(places => isSaved ? places.filter(place => place.id !== restaurant.id) : places.some(place => place.id === restaurant.id) ? places : [...places, restaurant]); setNotice(isSaved ? `${restaurant.name} removed from Saved.` : `${restaurant.name} saved.`); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save this place.'); } finally { savingRef.current.delete(restaurant.id); setSavingIds([...savingRef.current]); }
   }
   async function saveFeedback(restaurantId: string, sentiment: FeedbackSentiment | null, answerMeal = false) {
     if (feedbackPending.current.size) return;
@@ -727,7 +741,9 @@ export default function EastEatsApp() {
     actions?.scrollIntoView({ block: 'center' });
     (actions?.querySelector<HTMLElement>('button:not(:disabled)') ?? actions)?.focus();
   }
-  return <div className="app-shell" data-stage={stage}>
+  const demoActive = Boolean(showTutorial && session?.user && profile && (stage === 'location' || stage === 'explore'));
+  return <div className="app-shell" data-stage={stage} data-demo={demoActive || undefined}>
+    {demoActive && <><div className="demo-frame" aria-hidden="true" /><p className="demo-badge"><span className="demo-dot" aria-hidden="true" />Demo<span className="sr-only">: you’re in the guided tutorial</span></p></>}
     <a href="#main" className="skip-link">Skip to content</a>
     <header className="site-header"><a className="wordmark" href="/" onClick={event => { if (session?.user) { event.preventDefault(); if (stage === 'login') leaveHome(); else returnToExplore(); } }} aria-label={session?.user ? 'East Eats, back to my list' : 'East Eats home'}>east eats<span className="wordmark-dot">.</span></a><span className="header-note">find food you’ll love</span>{session?.user && stage !== 'login' && stage !== 'loading' && stage !== 'connection-error' && <button className="button home-access" aria-label="Home" onClick={goHome}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 10v10h13V10" /></svg><span className="home-label">Home</span></button>}{stage === 'login' && !session?.user && (emailReady || guestReady ? <a className="button header-signin" href="#sign-in-options" onClick={event => { event.preventDefault(); openSignIn(); }}>Sign in</a> : <a className="button header-signin" href="/auth/login" aria-disabled={!googleReady} onClick={event => { if (!googleReady) event.preventDefault(); }}>Sign in</a>)}{session?.user && <button className="button options-access" aria-current={stage === 'options' ? 'page' : undefined} onClick={openOptions}>Options</button>}{session?.user && <button className="button account-access" aria-current={stage === 'account' ? 'page' : undefined} onClick={openAccount}>{session.user.guest ? 'Save my list' : 'Account'}</button>}{mainNavigation}</header>
     {session?.dataMode === 'demo' && session.user && <div className="demo-banner">Demo mode · Fictional restaurants and sample recommendations. No live scraping.</div>}
@@ -753,7 +769,7 @@ export default function EastEatsApp() {
         {(profile || quizStep >= 2 && quizStep < 2 + favorites.length) && <div className="favorites-list">{favorites.map((favorite, index) => profile || quizStep === index + 2 ? (<fieldset className="favorite-card" key={favorite.restaurantId}><legend>{favorite.name}</legend><div className="favorite-top"><p className="small">{favorite.city}</p><button type="button" className="text-button" onClick={() => { setFavorites(current => current.filter(value => value.restaurantId !== favorite.restaurantId)); if (!profile) setQuizStep(1); }} aria-label={`Remove ${favorite.name}`}>Remove</button></div><p>What keeps you coming back?</p><div className="reason-options">{REASONS.map(reason => <button className="chip" type="button" key={reason} aria-pressed={favorite.reasons.includes(reason)} onClick={() => setFavorites(current => current.map((value, i) => i === index ? toggleReason(value, reason) : value))}>{reason}</button>)}</div><label htmlFor={`notes-${index}`}>Tell us more <span className="muted">(optional)</span></label><textarea id={`notes-${index}`} value={favorite.notes} maxLength={1500} onChange={event => setFavorites(current => current.map((value, i) => i === index ? { ...value, notes: event.target.value } : value))} placeholder="The noodles have a great chew, and I don’t mind a rushed ordering experience." rows={3} /></fieldset>) : null)}</div>}
         {(profile || quizStep === 2 + favorites.length) && <form id="quiz-submit" onSubmit={submitTaste}>        <fieldset className="taste-goal-fieldset" aria-describedby="taste-goal-help"><legend>What matters most right now?</legend><p id="taste-goal-help" className="small">Pick one. You can change it anytime in Taste.</p><div className="taste-goal-options">{TASTE_GOAL_OPTIONS.map(option => <label className={`taste-goal-card${goal === option.value ? ' is-selected' : ''}`} key={option.value}><input type="radio" name="taste-goal" value={option.value} checked={goal === option.value} onChange={() => setGoal(option.value)} aria-labelledby={`taste-goal-label-${option.value}`} aria-describedby={`taste-goal-${option.value}`} /><span><strong id={`taste-goal-label-${option.value}`}>{option.label}</strong><span id={`taste-goal-${option.value}`}>{option.description}</span></span></label>)}</div></fieldset>
 </form>}
-        <div className="inline-actions quiz-navigation">{profile ? <><button type="submit" className="button primary" form="quiz-submit" disabled={busy === 'taste' || !validFavorites(favorites)}>{busy === 'taste' ? 'Saving tastes…' : 'Save taste preferences'}</button><button type="button" className="button" onClick={returnToExplore}>Back to exploring</button></> : <>{quizStep > 0 && <button type="button" className="button" disabled={busy === 'taste'} onClick={() => { if (window.history.state?.eastEats?.stage === 'questionnaire' && window.history.state?.eastEats?.quizStep === quizStep && window.history.state?.eastEats?.previousStage === 'questionnaire' && window.history.state?.eastEats?.previousQuizStep === quizStep - 1) window.history.back(); else setQuizStep(step => step - 1); }}>Back</button>}{quizStep < 2 + favorites.length ? <button key="quiz-next" type="button" className="button primary" disabled={quizStep === 1 ? favorites.length === 0 : quizStep >= 2 ? !validFavorites([favorites[quizStep - 2]]) : false} onClick={event => { event.preventDefault(); setQuizStep(step => step + 1); }}>{quizStep === 0 && !homeAddress ? 'Skip home address' : 'Next'}</button> : <button key="quiz-finish" type="submit" className="button primary" form="quiz-submit" disabled={busy === 'taste' || !validFavorites(favorites)}>{busy === 'taste' ? 'Getting to know your tastes…' : 'Find my next meal'}</button>}</>}</div>
+        <div className="inline-actions quiz-navigation">{profile ? <><button type="submit" className="button primary" form="quiz-submit" disabled={busy === 'taste' || !validFavorites(favorites)}>{busy === 'taste' ? 'Saving tastes…' : 'Save taste preferences'}</button><button type="button" className="button" onClick={returnToExplore}>Back to exploring</button></> : <>{quizStep > 0 && <button type="button" className="button" disabled={busy === 'taste'} onClick={() => { if (window.history.state?.eastEats?.stage === 'questionnaire' && window.history.state?.eastEats?.quizStep === quizStep && window.history.state?.eastEats?.previousStage === 'questionnaire' && window.history.state?.eastEats?.previousQuizStep === quizStep - 1) window.history.back(); else setQuizStep(step => step - 1); }}>Back</button>}{quizStep < 2 + favorites.length ? <button key="quiz-next" type="button" className={quizStep === 0 && !homeAddress ? 'button' : 'button primary'} disabled={quizStep === 1 ? favorites.length === 0 : quizStep >= 2 ? !validFavorites([favorites[quizStep - 2]]) : false} onClick={event => { event.preventDefault(); setQuizStep(step => step + 1); }}>{quizStep === 0 && !homeAddress ? 'Skip home address' : 'Next'}</button> : <button key="quiz-finish" type="submit" className="button primary" form="quiz-submit" disabled={busy === 'taste' || !validFavorites(favorites)}>{busy === 'taste' ? 'Getting to know your tastes…' : 'Find my next meal'}</button>}</>}</div>
       </section>}
 
       {stage === 'interpretation' && profile && <section><p className="eyebrow">Your taste profile</p><h1>{personalized ? 'Here’s what we’re hearing.' : 'Your answers are saved.'}</h1><p className="taste-goal-summary"><span>Right now:</span><strong>{TASTE_GOAL_OPTIONS.find(option => option.value === goal)?.label}</strong></p><div className="field-note interpretation"><p>{personalized ? profile.interpretation : 'Your priority is applied. We could not finish learning from your favorites yet. You can retry or start exploring.'}</p></div><form onSubmit={submitTaste}><label htmlFor="correction">Anything we missed?</label><textarea id="correction" rows={3} maxLength={1500} value={correction} onChange={event => setCorrection(event.target.value)} placeholder="Actually, I prefer mild food and I’d travel farther for great dumplings." /><div className="inline-actions"><button className="button" disabled={busy === 'taste'}>{busy === 'taste' ? 'Updating…' : personalized ? 'Update my tastes' : 'Retry personalization'}</button><button className="button primary" type="button" onClick={returnToExplore}>Let’s find somewhere</button></div></form><button className="text-button" onClick={() => setStage('questionnaire')}>Edit my favorites</button></section>}

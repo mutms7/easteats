@@ -159,6 +159,11 @@
 @media(max-width:560px){.tutorial-coach-content{padding:16px}.tutorial-coach h2{font-size:20px}.tutorial-coach p{font-size:13px}.tutorial-target{outline-offset:3px}}
 
 .saved-return{margin-top:32px}
+.demo-frame{position:fixed;inset:0;z-index:90;pointer-events:none;border:4px solid #16a34a;border-radius:0}
+.demo-badge{position:fixed;top:0;left:16px;z-index:91;margin:0;display:inline-flex;align-items:center;gap:6px;padding:3px 11px 5px;background:#fff;color:#15803d;border:3px solid #16a34a;border-top:0;font-size:12px;font-weight:750;letter-spacing:.02em;border-radius:0 0 10px 10px;pointer-events:none}
+.demo-dot{width:8px;height:8px;border-radius:50%;background:#16a34a}
+@media(prefers-reduced-motion:no-preference){.demo-dot{animation:demo-pulse 1.6s ease-in-out infinite}}
+@keyframes demo-pulse{50%{opacity:.35}}
 .tutorial-skip{position:fixed;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:85;background:#fff;box-shadow:0 3px 14px #0002;min-height:44px}
 .tutorial-click-cue{position:fixed;z-index:82;width:48px;height:48px;pointer-events:none;filter:drop-shadow(0 2px 2px #fff)}
 .tutorial-click-cue img{display:block;animation:tutorial-tap 1.8s ease-in-out infinite;transform-origin:4px 2px}
@@ -208,3 +213,5 @@
 .save-backdrop{justify-content:center;align-items:center}.save-dialog{position:relative;background:white;width:min(100%,460px);max-height:100%;overflow:auto;border-radius:24px;padding:28px 26px 22px;overscroll-behavior:contain}.save-dialog h2{font-size:26px;line-height:1.15;letter-spacing:-.02em;margin:0 0 10px;outline:none}.save-dialog>p{color:var(--muted);font-size:15px;line-height:1.55;margin:0 0 18px}.save-account-options .login-button{width:100%;margin-bottom:12px}.save-account-options .email-open{width:100%}.save-dismiss{display:block;margin:6px auto 0}.save-dialog .save-note{text-align:center;margin:0}
 .guest-account{margin:8px 0 24px}.guest-account h2{margin-bottom:6px}.guest-account>.small{margin:0 0 16px;max-width:520px}.guest-account .save-account-options{max-width:420px}.guest-erase{margin-top:18px;border-top:1px solid var(--line);padding-top:10px}
 @media(max-width:560px){.save-backdrop{align-items:flex-end;padding:10px 0 0}.save-dialog{width:100%;border-radius:24px 24px 0 0;padding:24px 20px calc(20px + env(safe-area-inset-bottom))}.save-dialog h2{font-size:23px}}
+/* Phones: keep wordmark, Home, Options and Account on one row with room to spare, so a wider fallback font (before the web font loads, or on Linux) does not push Account onto a second line. */
+@media(max-width:560px){.site-header:has(.home-access){padding-left:16px;padding-right:16px;gap:6px}.site-header:has(.home-access) .options-access,.site-header:has(.home-access) .account-access{padding:10px 8px}}

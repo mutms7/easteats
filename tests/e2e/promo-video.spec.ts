@@ -133,3 +133,20 @@ test('promo sound comes on at the first click anywhere at its own volume, and st
   await expect(promo).toHaveAttribute('data-state', 'playing');
   expect(await media.evaluate((element: HTMLVideoElement) => element.muted)).toBe(true);
 });
+
+test('when the browser forces the promo to start muted, a Tap for sound button turns the sound on', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const promo = await open(page, { google: true, email: true });
+  await expect(promo).toHaveAttribute('data-state', 'playing');
+  const media = page.locator('.promo-media');
+  // The player always asks for sound first; this browser refuses until someone interacts, like an incognito tab.
+  expect(await media.evaluate((element: HTMLVideoElement) => element.muted)).toBe(true);
+  const ask = promo.getByRole('button', { name: 'Tap for sound', exact: true });
+  await expect(ask).toBeVisible();
+  await ask.click();
+  await expect.poll(() => media.evaluate((element: HTMLVideoElement) => element.muted)).toBe(false);
+  await expect(ask).toHaveCount(0);
+  await expect(promo).toHaveAttribute('data-state', 'playing');
+  await expect(promo.getByRole('button', { name: 'Turn promo sound off' })).toBeVisible();
+});
+

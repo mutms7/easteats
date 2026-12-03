@@ -23,6 +23,8 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
   const [muted, setMuted] = useState(false);
   const [ctaVisible, setCtaVisible] = useState(false);
   const [reduced, setReduced] = useState(false);
+  // True while the browser has forced the promo to play muted, so a clear "Tap for sound" button shows.
+  const [askSound, setAskSound] = useState(false);
   const userPaused = useRef(false);
   // Sound is on by default; this only turns true when someone switches it off themselves.
   const userMuted = useRef(false);
@@ -36,7 +38,7 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
     const unlock = (event: Event) => {
       const element = video.current;
       if (!element || (event.target instanceof Element && event.target.closest('[data-promo-sound]'))) return;
-      soundBlocked.current = false;
+      soundBlocked.current = false; setAskSound(false);
       if (!userMuted.current && element.muted) element.muted = false;
     };
     const events = ['pointerdown', 'keydown', 'touchend'] as const;
@@ -50,7 +52,7 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
     element.muted = userMuted.current || soundBlocked.current;
     return element.play().catch(() => {
       if (element.muted || userPaused.current || reducedRef.current) return;
-      soundBlocked.current = true; element.muted = true;
+      soundBlocked.current = true; element.muted = true; setAskSound(true);
       return element.play().catch(() => undefined);
     });
   }
@@ -110,7 +112,7 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
     const element = video.current;
     if (!element) return;
     element.muted = !element.muted;
-    userMuted.current = element.muted;
+    userMuted.current = element.muted; setAskSound(false);
   }
 
   // With reduced motion the player rests on the end card, so the link is there from the start.
@@ -127,6 +129,7 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
         <source src="/videos/east-eats-promo.mp4" type="video/mp4" />
         <source src="/videos/east-eats-promo.webm" type="video/webm" />
       </video>
+      {askSound && muted && <button type="button" className="promo-sound-ask" data-promo-sound onClick={() => { const element = video.current; if (!element) return; soundBlocked.current = false; userMuted.current = false; element.muted = false; setAskSound(false); }}><SoundIcon muted={false} />Tap for sound</button>}
       {showCta && <a className="promo-cta" href="#get-started" onClick={event => { event.preventDefault(); onStart(); }}>Try East Eats free<ArrowIcon /></a>}
       <div className="promo-controls" role="group" aria-label="Promo video controls">
         <button type="button" className="promo-control" onClick={togglePlay} aria-label={ended ? 'Replay promo video' : playing ? 'Pause promo video' : 'Play promo video'}>{ended ? <ReplayIcon /> : playing ? <PauseIcon /> : <PlayIcon />}</button>

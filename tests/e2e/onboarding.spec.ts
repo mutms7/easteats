@@ -15,7 +15,12 @@ test('signup asks one question at a time, biases addresses and favorites by GPS,
   await page.getByRole('combobox', { name: 'Home address', exact: true }).fill('Fixture home');
   await page.getByRole('option', { name: fixtureHome.label }).click();
   expect(requests[0]).toMatchObject({ proximity: { lat: 43.47, lng: -80.54 } });
-  await page.getByRole('button', { name: 'Skip home address' }).click();
+  // Saving is the main action (brand red); skipping is the quiet gray one.
+  const save = page.getByRole('button', { name: 'Save home address', exact: true }), skip = page.getByRole('button', { name: 'Skip home address' });
+  await expect(save).toHaveClass('button primary');
+  await expect(skip).toHaveClass('button');
+  expect(await skip.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe(await save.evaluate(element => getComputedStyle(element).backgroundColor));
+  await skip.click();
   await expect(page.getByRole('heading', { name: 'What’s your favorite restaurant?' })).toBeVisible();
   await page.getByRole('textbox', { name: 'Restaurant name' }).fill('Noodles');
   await page.getByRole('button', { name: 'Find restaurant', exact: true }).click();

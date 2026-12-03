@@ -132,3 +132,30 @@ describe('search relevance tiers',()=>{
     expect(restaurantSearchRelevance(restaurant('Noodle Kitchen',['Chinese']),{})).toBe(0);
   });
 });
+
+// From a real Waterloo search for "chinese hot pot near me" that showed nothing: the open hot pot places had no
+// cuisine on their listings, so they failed the East Asian check and the "Chinese" requirement.
+describe('hot pot listings without a cuisine',()=>{
+  const souper=restaurant('Souper Hot Pot (Waterloo)',[],{listingCategories:['Hot pot restaurant']});
+  const qingShu=restaurant('青蔬麻辣烫 Qing Shu Hot Pot (Malatang)',[],{listingCategories:['Restaurant']});
+  const ramen=restaurant('Ramen Place',['Japanese'],{listingCategories:['Ramen restaurant']});
+  it('counts hot pot and malatang as East Asian food evidence',()=>{
+    expect(hasAsianDishEvidence(souper)).toBe(true);
+    expect(hasAsianDishEvidence(restaurant('Mala Corner',[],{listingCategories:['Restaurant']}))).toBe(false);
+    expect(classifyRestaurant(restaurant('Lucky 麻辣烫',[])).foodTypes).toContain('hot-pot');
+  });
+  it('matches a cuisine plus food search when the listing names no cuisine, ranked below confirmed ones',()=>{
+    const query={query:'chinese hot pot near me'};
+    expect(matchRestaurantSearch(souper,query)).toBe(true);
+    expect(matchRestaurantSearch(qingShu,query)).toBe(true);
+    const confirmed=restaurant('Dagu Hot Pot',['Chinese'],{listingCategories:['Hot pot restaurant']});
+    expect(restaurantSearchRelevance(confirmed,query)).toBeGreaterThan(restaurantSearchRelevance(souper,query));
+  });
+  it('still leaves out a different cuisine, cuisine-only searches and the explicit cuisine filter',()=>{
+    expect(matchRestaurantSearch(restaurant('Seoul Hot Pot',['Korean'],{listingCategories:['Hot pot restaurant']}),{query:'chinese hot pot'})).toBe(false);
+    expect(matchRestaurantSearch(souper,{query:'chinese'})).toBe(false);
+    expect(matchRestaurantSearch(souper,{query:'hot pot',cuisine:'Chinese'})).toBe(false);
+    expect(matchRestaurantSearch(ramen,{query:'chinese hot pot'})).toBe(false);
+  });
+});
+

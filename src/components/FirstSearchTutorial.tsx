@@ -22,7 +22,7 @@ const steps = [
   { target: '.new-search-start', title: 'Start your first search', text: 'Press the highlighted Start search button when you’re ready. Your first search may take up to a minute, flavor awaits!' },
   { target: '.search-toolbar', title: 'Flavor awaits!', text: 'Your first search may take up to a minute, flavor awaits! Places appear as we find them, and the spinner stays visible while we check the food details.' },
   { target: '.restaurant-list .restaurant-card:first-child .restaurant-title', title: 'Take a closer look', text: 'Select the highlighted restaurant name to open its food details, review evidence, hours, and directions.' },
-  { target: '.detail-dialog .restaurant-actions', title: 'Keep a place or choose your meal', text: 'Save bookmarks a place, Like and Dislike shape your recommendations, and Eat here records your meal choice so we can ask how it was next time. You can try these controls now, or continue without choosing.' },
+  { target: '.detail-dialog .restaurant-actions', title: 'Keep a place or choose your meal', text: 'Save bookmarks a place, Like and Dislike shape your recommendations, and Eat here records your meal choice so we can ask how it was next time. You can try these controls now, or continue without choosing. Anything you save during the demo is removed when it ends.' },
   { target: '.bottom-nav', title: 'Find your way around', text: 'Explore returns to your search, Saved keeps your bookmarked and liked places, and Taste lets you change your favorites. Home, Options, and Account (Save my list until you make an account) are at the top whenever you need them.' },
 ];
 
@@ -50,12 +50,20 @@ export default function FirstSearchTutorial({ stage, locationReady, craving, has
 
   useLayoutEffect(() => {
     if (!active) return;
-    const target = document.querySelector<HTMLElement>(lesson.target);
+    let target = document.querySelector<HTMLElement>(lesson.target);
     const card = panel.current;
     if (!target || !card) return;
-    target.classList.add('tutorial-target');
-    const describedBy = target.getAttribute('aria-describedby');
-    target.setAttribute('aria-describedby', [describedBy, 'tutorial-description'].filter(Boolean).join(' '));
+    let describedBy: string | null = null;
+    const mark = (element: HTMLElement) => {
+      element.classList.add('tutorial-target');
+      describedBy = element.getAttribute('aria-describedby');
+      element.setAttribute('aria-describedby', [describedBy, 'tutorial-description'].filter(Boolean).join(' '));
+    };
+    const unmark = (element: HTMLElement) => {
+      element.classList.remove('tutorial-target');
+      if (describedBy) element.setAttribute('aria-describedby', describedBy); else element.removeAttribute('aria-describedby');
+    };
+    mark(target);
     // The page stays interactive; only the current control is outlined.
     target.scrollIntoView({ block: 'center', behavior: 'instant' });
     // Leave room below tall filter sections on narrow screens.
@@ -67,6 +75,12 @@ export default function FirstSearchTutorial({ stage, locationReady, craving, has
     }
     function position() {
       if (!target || !card) return;
+      // Some answers re-render the highlighted section (Use my location replaces it), so follow the new one.
+      if (!target.isConnected) {
+        const next = document.querySelector<HTMLElement>(lesson.target);
+        if (!next) return;
+        observer.unobserve(target); target = next; mark(target); observer.observe(target);
+      }
       const rect = target.getBoundingClientRect();
       const width = Math.min(360, window.innerWidth - 32);
       const height = card.getBoundingClientRect().height;
@@ -96,14 +110,17 @@ export default function FirstSearchTutorial({ stage, locationReady, craving, has
       else { top = Math.max(16, bottomLimit - height); side = 'below'; }
       setPlacement({ style: { top, left, width }, side });
     }
+    const observer = new ResizeObserver(() => position());
     position();
-    const observer = new ResizeObserver(position);
     observer.observe(card); observer.observe(target);
+    let frame = 0;
+    const replaced = new MutationObserver(() => { if (target && !target.isConnected && !frame) frame = requestAnimationFrame(() => { frame = 0; position(); }); });
+    replaced.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('resize', position);
     window.addEventListener('scroll', position, true);
     return () => {
-      target?.classList.remove('tutorial-target');
-      if (describedBy) target?.setAttribute('aria-describedby', describedBy); else target?.removeAttribute('aria-describedby');
+      if (target) unmark(target);
+      cancelAnimationFrame(frame); replaced.disconnect();
       observer.disconnect(); window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true);
     };
   }, [active, lesson.target, empty, dialogHost, step, stage]);
@@ -115,7 +132,7 @@ export default function FirstSearchTutorial({ stage, locationReady, craving, has
   if (!active) return null;
   const coach = <><aside ref={panel} className="tutorial-coach" role="region" aria-labelledby="tutorial-title" style={placement.style} data-step={step} data-side={placement.side}>
     <span className="tutorial-pointer" aria-hidden="true" /><div className="tutorial-coach-content">
-    <p className="eyebrow">Your first search · {step + 1} of {steps.length}</p>
+    <p className="eyebrow">Demo · {step + 1} of {steps.length}</p>
     <div aria-live="polite" aria-atomic="true"><h2 id="tutorial-title">{empty ? 'Try another search' : lesson.title}</h2><p id="tutorial-description">{empty ? 'No places are available for this search yet. Try a different area or a wider distance, then start again. You can also skip the tour and explore on your own.' : lesson.text}</p></div>
     {error && <p role="alert">{error}</p>}
     <div className="tutorial-coach-actions">
