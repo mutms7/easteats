@@ -6,8 +6,6 @@ import './promo-video.css';
 // The end card's "Try East Eats free" pill is baked into the video at this moment;
 // a real link is laid exactly over it from then on so it can be clicked.
 export const PROMO_CTA_AT = 4.85;
-// Measured peak of the promo's audio is -2.7 dBFS; 1.3x keeps it under 0 dBFS.
-export const PROMO_GAIN = 1.3;
 
 function PlayIcon() { return <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 11 7-11 7Z" /></svg>; }
 function PauseIcon() { return <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z" /></svg>; }
@@ -23,35 +21,14 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [boosted, setBoosted] = useState(false);
   const [ctaVisible, setCtaVisible] = useState(false);
   const [reduced, setReduced] = useState(false);
   const userPaused = useRef(false);
   // Sound is on by default; this only turns true when someone switches it off themselves.
   const userMuted = useRef(false);
-  const audio = useRef<'pending' | 'boosted' | null>(null);
   // Set once the browser refuses sound, so later plays stay muted until someone interacts instead of being refused again.
   const soundBlocked = useRef(false);
   const reducedRef = useRef(false);
-
-  // The track peaks at -2.7 dB (averaging -20 dB), so a plain 1.3x gain (+2.3 dB) lifts it to a -0.4 dB peak without
-  // clipping. It's only gain on purpose: an earlier compressor and fast limiter made the bass pump and boom.
-  // Web Audio only starts inside a click, tap or key press, and the video is only routed through it once the
-  // context is running, so it can never go silent.
-  function boostAudio() {
-    const element = video.current;
-    if (!element || audio.current) return;
-    const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Context) return;
-    audio.current = 'pending';
-    const context = new Context();
-    void context.resume().catch(() => undefined).then(() => {
-      if (context.state !== 'running') { audio.current = null; void context.close(); return; }
-      context.createMediaElementSource(element).connect(new GainNode(context, { gain: PROMO_GAIN })).connect(context.destination);
-      element.volume = 1;
-      audio.current = 'boosted'; setBoosted(true);
-    });
-  }
 
   // Browsers block sound until someone interacts with the page, so autoplay falls back to muted and the
   // first click, tap or key press anywhere turns the sound on (unless it was the sound button itself).
@@ -61,7 +38,6 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
       if (!element || (event.target instanceof Element && event.target.closest('[data-promo-sound]'))) return;
       soundBlocked.current = false;
       if (!userMuted.current && element.muted) element.muted = false;
-      if (!userMuted.current) boostAudio();
     };
     const events = ['pointerdown', 'keydown', 'touchend'] as const;
     for (const name of events) window.addEventListener(name, unlock, { capture: true });
@@ -135,13 +111,12 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
     if (!element) return;
     element.muted = !element.muted;
     userMuted.current = element.muted;
-    if (!element.muted) boostAudio();
   }
 
   // With reduced motion the player rests on the end card, so the link is there from the start.
   const showCta = ctaVisible || ended || (reduced && !playing);
   const state = ended ? 'ended' : playing ? 'playing' : 'paused';
-  return <section className="promo-video" aria-label="East Eats promo video" aria-description="A 7-second video: chopsticks lift glazed Korean fried chicken, a spoon lifts saucy tteokbokki, then the East Eats logo and a Try East Eats free button." data-state={state} data-cta={showCta} data-reduced-motion={reduced} data-audio={boosted ? 'boosted' : 'native'}>
+  return <section className="promo-video" aria-label="East Eats promo video" aria-description="A 7-second video: chopsticks lift glazed Korean fried chicken, a spoon lifts saucy tteokbokki, then the East Eats logo and a Try East Eats free button." data-state={state} data-cta={showCta} data-reduced-motion={reduced}>
     <div className="promo-frame" ref={frame}>
       <video ref={video} className="promo-media" playsInline preload="metadata" poster={reduced ? '/videos/east-eats-promo-end.jpg' : '/videos/east-eats-promo-poster.jpg'} aria-hidden="true" tabIndex={-1}
         onPlay={() => { setPlaying(true); setEnded(false); }}

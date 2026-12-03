@@ -104,6 +104,21 @@ test.describe('with guest mode on', () => {
     await expect(page.getByLabel('Name', { exact: true })).toHaveCount(0);
   });
 
+  test('Home shows the home screen without signing out, and Back to my list returns to the same step', async ({ page }) => {
+    const guest = await startAsGuest(page);
+    await page.getByRole('banner').getByRole('button', { name: 'Home', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'East Eats promo video' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Try it now', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('banner').getByRole('button', { name: 'Home', exact: true })).toHaveCount(0);
+    expect((await currentUser(page))?.id).toBe(guest.id);
+    await page.reload();
+    await page.getByRole('banner').getByRole('button', { name: 'Home', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to my list', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Where should we look near home?' })).toBeVisible();
+    expect((await currentUser(page))?.id).toBe(guest.id);
+  });
+
   test('a guest can erase everything, and starts fresh afterwards', async ({ page, request }) => {
     const guest = await startAsGuest(page);
     await page.getByRole('button', { name: 'Save my list', exact: true }).click();
