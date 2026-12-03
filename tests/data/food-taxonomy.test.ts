@@ -159,3 +159,52 @@ describe('hot pot listings without a cuisine',()=>{
   });
 });
 
+
+describe('search coverage across cuisines, regions and dishes',()=>{
+  it('gives a dish-named listing its cuisine, so a cuisine search finds it',()=>{
+    expect(classifyRestaurant(restaurant('Pho 99',[],{listingCategories:['Pho restaurant']})).cuisines).toContain('Vietnamese');
+    expect(matchRestaurantSearch(restaurant('Banh Mi Saigon',[],{listingCategories:['Sandwich shop']}),{query:'vietnamese'})).toBe(true);
+    // A listing that already names a cuisine keeps it: a Lanzhou noodle house with a "Ramen restaurant" tag stays Chinese.
+    expect(classifyRestaurant(restaurant('Lanzhou Noodle',[],{listingCategories:['Chinese restaurant','Ramen restaurant']})).cuisines).toEqual(['Chinese']);
+  });
+  it('reads Korean and Japanese script in a name, but not Han characters alone',()=>{
+    expect(classifyRestaurant(restaurant('서울 Kitchen',[])).cuisines).toEqual(['Korean']);
+    expect(classifyRestaurant(restaurant('とんかつ House',[])).cuisines).toContain('Japanese');
+    expect(classifyRestaurant(restaurant('港麗 Take Eat Easy',[])).cuisines).toEqual([]);
+  });
+  it('needs regional evidence for a regional search instead of listing every Chinese place',()=>{
+    const sichuan=restaurant('Chengdu Style',['Chinese']),plain=restaurant('Great China',['Chinese']);
+    expect(matchRestaurantSearch(sichuan,{query:'sichuan'})).toBe(true);
+    expect(matchRestaurantSearch(plain,{query:'sichuan'})).toBe(false);
+    expect(matchRestaurantSearch(restaurant('Golden Dynasty',['Chinese'],{listingCategories:['Dim sum restaurant']}),{query:'cantonese'})).toBe(true);
+    expect(matchRestaurantSearch(restaurant('Hooland Cafe 好来冰室',[]),{query:'hong kong cafe'})).toBe(true);
+  });
+  it('finds Korean chicken shops for fried chicken and keeps generic grills out of Korean BBQ',()=>{
+    const chicken=restaurant('Chicken Plus',['Korean']);
+    expect(matchRestaurantSearch(chicken,{query:'korean fried chicken'})).toBe(true);
+    expect(matchRestaurantSearch(chicken,{query:'fried chicken'})).toBe(true);
+    expect(matchRestaurantSearch(restaurant('Bourbon St. Grill',[],{listingCategories:['Asian restaurant']}),{query:'korean bbq'})).toBe(false);
+    expect(matchRestaurantSearch(restaurant('Daldongnae Korean BBQ',['Korean']),{query:'korean bbq'})).toBe(true);
+  });
+  it('guesses a dish at general restaurants of its cuisine, ranked last, but never at specialists or other cuisines',()=>{
+    const general=restaurant('Hongdae Korean Restaurant',['Korean'],{listingCategories:['Korean restaurant']});
+    const named=restaurant('Bibim House',['Korean'],{listingCategories:['Korean restaurant'],features:features({dishes:['bibimbap'],evidence:[{id:'r',aspect:'food',text:'The bibimbap was great.',sourceUrl:'https://example.com/r'}]})});
+    expect(matchRestaurantSearch(general,{query:'bibimbap'})).toBe(true);
+    expect(restaurantSearchRelevance(named,{query:'bibimbap'})).toBeGreaterThan(restaurantSearchRelevance(general,{query:'bibimbap'}));
+    expect(matchRestaurantSearch(restaurant('Bingsu Cafe',['Korean'],{listingCategories:['Dessert restaurant']}),{query:'bibimbap'})).toBe(false);
+    expect(matchRestaurantSearch(restaurant('Chungchun Rice Hotdog',['Korean'],{listingCategories:['Fast food restaurant']}),{query:'kimbap'})).toBe(false);
+    expect(matchRestaurantSearch(restaurant('Sanukiya',['Japanese'],{listingCategories:['Udon noodle restaurant']}),{query:'ramen'})).toBe(false);
+    expect(matchRestaurantSearch(restaurant('Kinton Ramen',['Japanese']),{query:'pho'})).toBe(false);
+    expect(matchRestaurantSearch(restaurant('Panda Express',['Chinese'],{listingCategories:['Chinese restaurant'],features:features({dishes:['chow mein'],evidence:[{id:'r',aspect:'food',text:'Good chow mein.',sourceUrl:'https://example.com/r'}]})}),{query:'hand pulled noodles'})).toBe(false);
+    expect(matchRestaurantSearch(restaurant('Song’s Lamian',['Chinese']),{query:'hand pulled noodles'})).toBe(true);
+  });
+  it('does not count rice hot dogs, rice cakes or rice noodles as rice dishes, even for places saved before',()=>{
+    expect(classifyRestaurant(restaurant('Chungchun Rice Hotdog',['Korean'],{foodTypes:['rice']})).foodTypes).not.toContain('rice');
+    expect(classifyRestaurant(restaurant('Yunshang Rice Noodle',['Chinese'])).foodTypes).toEqual(['noodles']);
+  });
+  it('treats noodle soup as noodles and plain words as listing words, not review chatter',()=>{
+    expect(matchRestaurantSearch(restaurant('Pho Capital',[],{listingCategories:['Pho restaurant']}),{query:'noodle soup'})).toBe(true);
+    expect(matchRestaurantSearch(restaurant('Noodlebox',['Asian fusion restaurant'],{listingCategories:['Vegetarian restaurant']}),{query:'vegetarian'})).toBe(true);
+    expect(matchRestaurantSearch(restaurant('Great China',['Chinese'],{features:features({evidence:[{id:'r',aspect:'food',text:'Not great for vegetarian friends.',sourceUrl:'https://example.com/r'}]})}),{query:'vegetarian'})).toBe(false);
+  });
+});

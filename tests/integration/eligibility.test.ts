@@ -10,3 +10,10 @@ it('accepts specific Asian dish evidence while generic noodle or rice names need
  expect(isEastAsianRestaurant({...r,name:'Noodle Bar',listingCategories:['Italian restaurant']})).toBe(false);
  expect(isEastAsianRestaurant({...r,name:'Rice Kitchen'})).toBe(false);
 });
+it('leaves out gyms and stores even when a cuisine word is in their category, and keeps places named in East Asian script',()=>{
+ const r={...demoRestaurants[0],cuisines:[],features:null};
+ expect(isEastAsianRestaurant({...r,name:'Waterloo Muay Thai',cuisines:['Thai'],listingCategories:['Muay Thai boxing gym']})).toBe(false);
+ expect(isEastAsianRestaurant({...r,name:'Hooland Cafe & Bistro好来冰室',listingCategories:['Restaurant']})).toBe(true);
+ expect(isEastAsianRestaurant({...r,name:'Banh Mi Saigon Waterloo',listingCategories:['Sandwich shop']})).toBe(true);
+ expect(isEastAsianRestaurant({...r,name:'Gourmet Sandwiches',listingCategories:['Sandwich shop']})).toBe(false);
+});
