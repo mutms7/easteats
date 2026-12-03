@@ -35,10 +35,15 @@ it('returns only counts, never account details, and is never cached', async () =
 });
 it('buckets new accounts by UTC day over the last two weeks', () => {
   const now = new Date('2026-12-03T12:00:00Z');
-  const result = summarizeSignups(['2026-12-03T01:00:00Z', '2026-12-03T23:00:00Z', '2026-11-20T10:00:00Z', '2026-11-19T10:00:00Z', '2025-12-03T00:00:00Z'], now);
-  expect(result.accounts).toBe(5);
+  const result = summarizeSignups(['2026-12-03T01:00:00Z', '2026-12-03T23:00:00Z', '2026-11-20T10:00:00Z', '2026-11-19T10:00:00Z', '2025-12-03T00:00:00Z'].map(created_at => ({ created_at })), now);
+  expect(result.accounts).toBe(5); expect(result.guests).toBe(0);
   expect(result.newByDay['2026-12-03']).toBe(2); expect(result.newByDay['2026-11-20']).toBe(1);
   expect(Object.keys(result.newByDay)).toHaveLength(14); expect('2026-11-19' in result.newByDay).toBe(false);
+});
+it('counts guests apart from real accounts', () => {
+  const result = summarizeSignups([{ created_at: '2026-12-03T01:00:00Z', is_anonymous: true }, { created_at: '2026-12-03T02:00:00Z', is_anonymous: false }, { created_at: '2026-12-02T02:00:00Z', is_anonymous: true }], new Date('2026-12-03T12:00:00Z'));
+  expect(result).toMatchObject({ accounts: 1, guests: 2 });
+  expect(result.newByDay['2026-12-03']).toBe(1); expect(result.newGuestsByDay['2026-12-03']).toBe(1); expect(result.newGuestsByDay['2026-12-02']).toBe(1);
 });
 it('pages through every account', async () => {
   const many = Array.from({ length: 1000 }, (_, i) => ({ id: `p${i}`, created_at: '2026-01-01T00:00:00Z' }));

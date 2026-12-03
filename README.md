@@ -20,7 +20,8 @@ EastEats is a restaurant discovery app that combines real restaurant listings, r
 
 ## How it works
 
-1. **Create a taste profile.** Sign in and choose one to five favorite restaurants, explain what you enjoy, and select your dining priorities.
+1. **Create a taste profile.** No account needed to start: choose one to five favorite restaurants, explain what you enjoy, and select your dining priorities. Guests are Supabase anonymous users, so their first search works like any account's.
+1. **Keep it, if you want.** When the first search finishes, EastEats asks whether to save it. Making an account (or signing in to one) moves the guest's tastes, lists, likes, saves and home address into it in one transaction (`adopt_guest`), then deletes the guest. A copy of the latest list also stays in the browser, so a guest whose session was lost can reopen it on the same device.
 2. **Find restaurants.** Search an area or dish. EastEats displays cached results while a background job fetches fresh listings through Apify.
 3. **Analyze reviews.** After discovery completes, separate enrichment jobs cover up to 120 places in stable batches of 12. Claude extracts structured, source-linked information about the food and dining experience. Each source run remains capped at $1 and existing daily limits still apply; unavailable evidence is never replaced with invented scores.
 4. **Rank results.** A deterministic ranking algorithm combines the extracted signals, your preferences, and proximity. Missing evidence remains neutral rather than being treated as a negative review.

@@ -19,25 +19,34 @@ export function statsKeyMatches(given: string | null): boolean {
   return timingSafeEqual(hash(given), hash(expected));
 }
 
-export function summarizeSignups(createdAt: string[], now = new Date()) {
+type Signup = { created_at: string; is_anonymous?: boolean };
+// Guests (Supabase anonymous users) are counted apart from real accounts. A guest who makes an account
+// is deleted when their data moves over, so they show up once, as an account.
+export function summarizeSignups(users: Signup[], now = new Date()) {
   const days = [...Array(DAYS)].map((_, index) => day(new Date(now.getTime() - index * 86_400_000)));
   const newByDay: Record<string, number> = Object.fromEntries(days.map(value => [value, 0]));
-  for (const created of createdAt) { const key = created.slice(0, 10); if (key in newByDay) newByDay[key] += 1; }
-  return { accounts: createdAt.length, newByDay };
+  const newGuestsByDay: Record<string, number> = Object.fromEntries(days.map(value => [value, 0]));
+  let accounts = 0, guests = 0;
+  for (const user of users) {
+    const key = user.created_at.slice(0, 10);
+    if (user.is_anonymous) { guests += 1; if (key in newGuestsByDay) newGuestsByDay[key] += 1; }
+    else { accounts += 1; if (key in newByDay) newByDay[key] += 1; }
+  }
+  return { accounts, guests, newByDay, newGuestsByDay };
 }
 
 export async function readStats(now = new Date()) {
   const client = adminClient();
-  const createdAt: string[] = [];
+  const signups: Signup[] = [];
   for (let page = 1; page <= 50; page += 1) {
     const { data, error } = await client.auth.admin.listUsers({ page, perPage: PAGE });
     if (error) throw new HttpError(503, 'The account count is unavailable right now.', 'UNAVAILABLE');
-    createdAt.push(...data.users.map(user => user.created_at));
+    signups.push(...data.users.map(user => ({ created_at: user.created_at, is_anonymous: user.is_anonymous })));
     if (data.users.length < PAGE) break;
   }
   const [profiles, searches] = await Promise.all([
     client.from('taste_profiles').select('user_id', { count: 'exact', head: true }).not('profile', 'is', null),
     client.from('search_conversations').select('id', { count: 'exact', head: true }),
   ]);
-  return { ...summarizeSignups(createdAt, now), finishedTasteQuiz: profiles.error ? null : profiles.count, savedSearches: searches.error ? null : searches.count, checkedAt: now.toISOString() };
+  return { ...summarizeSignups(signups, now), finishedTasteQuiz: profiles.error ? null : profiles.count, savedSearches: searches.error ? null : searches.count, checkedAt: now.toISOString() };
 }

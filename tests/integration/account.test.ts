@@ -20,7 +20,7 @@ beforeEach(()=>{
   auth.signOut.mockResolvedValue({error:null});auth.revoke.mockResolvedValue({error:null});auth.deleteUser.mockResolvedValue({error:null});
   auth.adminClient.mockReturnValue({auth:{admin:{signOut:auth.revoke,deleteUser:auth.deleteUser}}});
   auth.oauth.mockResolvedValue({data:{url:'https://accounts.google.com/oauth'},error:null});auth.exchange.mockResolvedValue({error:null});
-  auth.userClient.mockResolvedValue({auth:{signInWithOAuth:auth.oauth,exchangeCodeForSession:auth.exchange}});
+  auth.userClient.mockResolvedValue({auth:{getUser:async()=>({data:{user:null},error:{status:401}}),signInWithOAuth:auth.oauth,exchangeCodeForSession:auth.exchange}});
   auth.setCookie.mockImplementation((name:string,value:string)=>{auth.cookieValues.set(name,value);});auth.deleteCookie.mockImplementation((name:string)=>{auth.cookieValues.delete(name);});
 });
 afterEach(()=>vi.unstubAllEnvs());
@@ -106,7 +106,7 @@ describe('PUT /api/account',()=>{
   const response=await update({name:'  Fixture diner  ',email:'fixture@example.invalid'});
   expect(response.status).toBe(200);expect(response.headers.get('Cache-Control')).toBe('private, no-store');
   expect(auth.updateUser).toHaveBeenCalledExactlyOnceWith({data:{full_name:'Fixture diner'}},{emailRedirectTo:'https://east-eats.example/auth/callback'});
-  expect((await response.json()).user).toEqual({id:'current-user',email:'fixture@example.invalid',name:'Fixture diner',pendingEmail:null});
+  expect((await response.json()).user).toEqual({id:'current-user',email:'fixture@example.invalid',name:'Fixture diner',pendingEmail:null,guest:false});
   expect(auth.adminClient).not.toHaveBeenCalled();
  });
  it('reports a pending email without claiming the confirmed email changed',async()=>{

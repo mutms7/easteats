@@ -93,7 +93,7 @@ test('returning users edit their tastes together and failed saves keep the edito
   await page.goto('/');
   await page.getByRole('button', { name: 'Taste', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your taste preferences' })).toBeVisible();
-  await expect(page.getByRole('progressbar', { name: 'Signup progress' })).toHaveCount(0);
+  await expect(page.getByRole('progressbar', { name: 'Taste questions progress' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Next', exact: true })).toHaveCount(0);
   await expect(page.locator('.taste-add-favorite')).not.toHaveAttribute('open', '');
   await page.getByText('Add a favourite restaurant', { exact: true }).click();

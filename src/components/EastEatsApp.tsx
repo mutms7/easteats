@@ -20,13 +20,15 @@ import HomepageDemo from './HomepageDemo';
 import PromoVideo from './PromoVideo';
 import SiteFooter from './SiteFooter';
 import InAppBrowserNotice from './InAppBrowserNotice';
+import { GuestAccount, SavePrompt } from './SaveAccount';
+import { buildDeviceCache, clearDeviceCache, readDeviceCache, savePromptKey, writeDeviceCache, type DeviceCache } from './device-cache';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { DiscoverInput, DiscoverResponse, Favorite, FeedbackItem, FeedbackSentiment, Location, MealCheckin, RankedRestaurant, RefreshJob, Restaurant, SavedLocation, SavedSearch, SavedSearchSummary, TasteInput, TasteProfile } from '@/lib/contracts';
 import { parseTasteGoal, TASTE_GOAL_OPTIONS, type TasteGoal } from '@/lib/taste-goals';
 import { authNotice, inAppBrowser, distanceLabel, favoriteFromRestaurant, goalDraftKey, mergeDiscoveryResults, parseDraft, parseGoalDraft, priceLabel, REASONS, safeExternalUrl, toggleReason, validFavorites } from './ui-helpers';
 
 const RestaurantMap = dynamic(() => import('./RestaurantMap'), { ssr: false, loading: () => <div className="empty">Loading map…</div> });
-type Session = { tutorialCompleted?: boolean; user: AccountUser | null; configured: boolean; providers?: { google: boolean; email: boolean }; demo: boolean; dataMode: 'live' | 'demo'; profile: TasteProfile | null; answers: TasteInput | null; personalized?:boolean; warning?:string; homeAddress?: SavedLocation | null };
+type Session = { tutorialCompleted?: boolean; user: AccountUser | null; configured: boolean; providers?: { google: boolean; email: boolean; guest?: boolean }; adopted?: boolean; demo: boolean; dataMode: 'live' | 'demo'; profile: TasteProfile | null; answers: TasteInput | null; personalized?:boolean; warning?:string; homeAddress?: SavedLocation | null };
 type Stage = 'loading' | 'connection-error' | 'login' | 'questionnaire' | 'interpretation' | 'location' | 'explore' | 'saved' | 'account' | 'options';
 type FavoriteSearch = { id: number; searchId: string; query: string; city: string; proximity?: Location; startedAt: number; phase: 'searching' | 'complete' | 'stopped' };
 type FavoriteSearchJob = { search: FavoriteSearch; job: RefreshJob };
@@ -140,6 +142,9 @@ export default function EastEatsApp() {
   const [emailMode, setEmailMode] = useState<EmailMode>('closed');
   const [emailFocus, setEmailFocus] = useState(0);
   const [inApp, setInApp] = useState<string | null>(null);
+  const [savePrompt, setSavePrompt] = useState(false);
+  const [deviceList, setDeviceList] = useState<DeviceCache | null>(null);
+  const pendingRestore = useRef<DeviceCache | null>(null);
   const [searchName, setSearchName] = useState('');
   const [searchCity, setSearchCity] = useState('');
   const [searchResults, setSearchResults] = useState<Restaurant[] | null>(null);
@@ -243,6 +248,17 @@ export default function EastEatsApp() {
     appliedResults.current = snapshot; setResults(snapshot); setDiscoveryPhase('complete'); setSelected(null); setStage('explore');
     if (search.warning) setNotice(search.warning);
   }
+  function applyDeviceSnapshot(search: SavedSearch) {
+    // The list came from this device, not the server, so it isn't a saved search to reopen or update.
+    const input = search.input; displayedInput.current = input; setRadiusValid(true);
+    displayedLocation.current = { lat: input.lat, lng: input.lng };
+    currentSearchId.current = null; setCurrentSearch({ id: search.id, title: search.title, areaLabel: search.areaLabel, resultCount: search.items.length, createdAt: search.createdAt, updatedAt: search.updatedAt, lastOpenedAt: search.lastOpenedAt });
+    setLocation({ lat: input.lat, lng: input.lng }); setAreaLabel(search.areaLabel); locationChoice.current = 'manual';
+    setFilters({ radiusKm: input.radiusKm, mode: input.mode, cuisine: input.cuisine, foodType: input.foodType ?? '', query: input.query, maxPrice: input.maxPrice ?? 4 }); setQueryDraft(input.query);
+    const snapshot: DiscoverResponse = { items: search.items, job: null, refreshing: false, profileVersion: 0, dataMode: 'live' };
+    appliedResults.current = snapshot; setResults(snapshot); setDiscoveryPhase('complete'); setSelected(null); setStage('explore');
+    setNotice('Here’s your last list from this device. Refresh search for fresh results.');
+  }
   async function openSearch(id: string) {
     const version = ++snapshotVersion.current; const account = bootVersion.current;
     historyRequest.current?.abort(); const controller = new AbortController(); historyRequest.current = controller;
@@ -273,6 +289,9 @@ export default function EastEatsApp() {
       const data = await request<Session>('/api/session');
       if (!mounted.current || version !== bootVersion.current) return;
       setSession(data); setShowTutorial(Boolean(data.user && data.tutorialCompleted === false)); setProfile(data.profile); setPersonalized(data.personalized ?? true); if(data.warning)setNotice(data.warning);
+      if (data.adopted) setNotice('You’re signed in. Your tastes, lists and likes from this device came with you.');
+      // Signed out with a list still on this device: offer it back on the welcome screen.
+      setDeviceList(data.user ? null : readDeviceCache());
       let draft: Favorite[] | null = null;
       let goalDraft: TasteGoal | undefined;
       if (data.user) {
@@ -305,6 +324,17 @@ export default function EastEatsApp() {
             stopDiscovery(); applySnapshot(saved.search, data.dataMode);
           } else setStage('location');
         } catch (e) { if (mounted.current && version === bootVersion.current) { setStage('location'); setNotice(e instanceof Error ? e.message : 'Saved searches could not load. You can start a new search.'); } }
+      } else if (data.user && !data.profile && pendingRestore.current) {
+        // A guest whose session was lost reopened their last list from this device: rebuild their tastes
+        // from the saved answers, then show the list as it was. Refresh runs it again for fresh results.
+        const restore = pendingRestore.current; pendingRestore.current = null;
+        if (restore.answers) { setFavorites(restore.answers.favorites); setGoal(parseTasteGoal(restore.answers.goal) ?? 'balanced'); }
+        try {
+          if (!restore.answers) throw new Error('No saved answers');
+          const taste = await request<{ profile: TasteProfile; personalized: boolean }>('/api/taste', restore.answers);
+          if (!mounted.current || version !== bootVersion.current) return;
+          setProfile(taste.profile); setPersonalized(taste.personalized); applyDeviceSnapshot(restore.search);
+        } catch { if (mounted.current && version === bootVersion.current) { setStage('questionnaire'); setNotice('Your answers from this device are filled in. Finish the questions to see your list again.'); } }
       } else setStage(data.user ? 'questionnaire' : 'login');
     } catch (e) { if (mounted.current && version === bootVersion.current) { setError(e instanceof Error ? e.message : 'Could not load the app.'); setStage('connection-error'); } }
   }, []);
@@ -322,7 +352,7 @@ export default function EastEatsApp() {
     const signInNotice = authNotice(window.location.search);
     // Detected after mount so the server render and first client render match.
     const app = inAppBrowser(navigator.userAgent);
-    if (app) { setInApp(app); setEmailMode(mode => mode === 'closed' ? 'signup' : mode); }
+    if (app) setInApp(app);
     if (signInNotice) setNotice(signInNotice);
     return () => { mounted.current = false; bootVersion.current += 1; favoriteRequest.current?.abort(); historyRequest.current?.abort(); };
   }, [boot]);
@@ -331,6 +361,27 @@ export default function EastEatsApp() {
   useEffect(() => {
     locationOperation.current += 1; setBusy(current => current === 'location' ? '' : current);
   }, [stage]);
+
+  // Without guest mode, someone inside a social app's browser can only sign up by email, so open it for them.
+  useEffect(() => { if (inApp && session && !session.user && !session.providers?.guest && session.providers?.email) setEmailMode(mode => mode === 'closed' ? 'signup' : mode); }, [inApp, session]);
+  // Keep a copy of each finished list on this device (see device-cache.ts).
+  useEffect(() => {
+    const input = displayedInput.current;
+    if (stage !== 'explore' || discoveryPhase !== 'complete' || !results?.items.length || !session?.user || !input || session.dataMode === 'demo') return;
+    const stamp = new Date().toISOString();
+    const search: SavedSearch = { id: currentSearch?.id ?? 'device', title: currentSearch?.title ?? 'Your last search', areaLabel, input, items: results.items, resultCount: results.items.length, createdAt: currentSearch?.createdAt ?? stamp, updatedAt: stamp, lastOpenedAt: stamp };
+    writeDeviceCache(buildDeviceCache(search, validFavorites(favorites) ? { favorites, goal } : null, Boolean(session.user.guest)));
+  }, [stage, discoveryPhase, results, currentSearch, areaLabel, session, favorites, goal]);
+  // Once a guest's search has finished, ask once whether to keep it with an account.
+  useEffect(() => {
+    if (!session?.user?.guest || stage !== 'explore' || discoveryPhase !== 'complete' || !results?.items.length || showTutorial || selected) return;
+    try { if (localStorage.getItem(savePromptKey(session.user.id))) return; } catch { /* Ask anyway. */ }
+    setSavePrompt(true);
+  }, [session?.user, stage, discoveryPhase, results, showTutorial, selected]);
+  const closeSavePrompt = useCallback(() => {
+    setSavePrompt(false);
+    if (session?.user) { try { localStorage.setItem(savePromptKey(session.user.id), 'asked'); } catch { /* It may ask again next visit. */ } }
+  }, [session?.user]);
 
   const discover = useCallback(async (intent: DiscoveryIntent, offerUpdate = false, signal?: AbortSignal) => {
     const data = await request<DiscoveryPayload>('/api/discover', intent.input, undefined, signal);
@@ -620,17 +671,34 @@ export default function EastEatsApp() {
     locationOperation.current += 1; snapshotVersion.current += 1; historyRequest.current?.abort(); stopDiscovery();
     favoriteSearchId.current += 1; favoriteRequest.current?.abort(); setFavoriteJob(null); setFavoriteSearch(null); setSearchResults(null);
     setBusy('logout'); setError('');
-    try { await request('/auth/logout', {}, 'POST'); setSession(null); setProfile(null); setFavorites([]); setGoal('balanced'); setHomeAddress(null); locationChoice.current = null; setDraftReady(false); setResults(null); setSavedPlaces([]); setFeedback([]); setPendingMeal(null); setSearchHistory([]); setCurrentSearch(null); currentSearchId.current = null; setLocation(null); activeDiscovery.current = null; setDiscoveryIntent(null); setDiscoveryJob(null); setDiscoveryPhase('idle'); appliedResults.current = null; setStage('login'); await boot(); } catch (e) { setError(e instanceof Error ? e.message : 'Sign-out did not finish.'); } finally { setBusy(''); }
+    try { await request('/auth/logout', {}, 'POST'); clearDeviceCache(); setSession(null); setProfile(null); setFavorites([]); setGoal('balanced'); setHomeAddress(null); locationChoice.current = null; setDraftReady(false); setResults(null); setSavedPlaces([]); setFeedback([]); setPendingMeal(null); setSearchHistory([]); setCurrentSearch(null); currentSearchId.current = null; setLocation(null); activeDiscovery.current = null; setDiscoveryIntent(null); setDiscoveryJob(null); setDiscoveryPhase('idle'); appliedResults.current = null; setStage('login'); await boot(); } catch (e) { setError(e instanceof Error ? e.message : 'Sign-out did not finish.'); } finally { setBusy(''); }
   }
   const closeDetails = useCallback(() => setSelected(null), []);
 
   const mainNavigation = session?.user && profile && stage !== 'loading' && stage !== 'login' && stage !== 'location' && stage !== 'options' && <nav className="bottom-nav" aria-label="Main navigation"><button aria-current={stage === 'explore' ? 'page' : undefined} onClick={returnToExplore}>Explore</button><button aria-current={stage === 'saved' ? 'page' : undefined} onClick={() => setStage('saved')}>Saved{savedPlaces.length ? ` (${savedPlaces.length})` : ''}</button><button aria-current={stage === 'questionnaire' || stage === 'interpretation' ? 'page' : undefined} onClick={() => setStage('questionnaire')}>Taste</button></nav>;
 
+  async function startGuest(restore: DeviceCache | null = null) {
+    if (busy === 'guest') return;
+    setBusy('guest'); setError(''); setNotice('');
+    try { await request('/auth/guest', {}); pendingRestore.current = restore; setStage('loading'); await boot(); }
+    catch (e) { pendingRestore.current = null; setError(e instanceof Error ? e.message : 'We couldn’t start just now. Please try again.'); }
+    finally { setBusy(value => value === 'guest' ? '' : value); }
+  }
+  async function eraseGuest() {
+    await request('/api/account', { confirmation: 'DELETE' }, 'DELETE');
+    clearDeviceCache();
+    try { if (session?.user) { localStorage.removeItem(`east-eats:taste:${session.user.id}`); localStorage.removeItem(goalDraftKey(session.user.id)); localStorage.removeItem(savePromptKey(session.user.id)); } } catch { /* Nothing else to clear. */ }
+    setSession(null); setProfile(null); setFavorites([]); setResults(null); appliedResults.current = null; setSavedPlaces([]); setFeedback([]); setSearchHistory([]); setCurrentSearch(null); currentSearchId.current = null; setStage('loading');
+    await boot(); setNotice('Your guest data is erased.');
+  }
+  async function accountSignedIn() { setSavePrompt(false); setStage('loading'); await boot(); }
   const googleReady = session?.providers ? session.providers.google : Boolean(session?.configured);
+  const guestReady = Boolean(session?.providers?.guest) && !session?.user;
   const emailReady = Boolean(session?.providers?.email);
-  // The promo's "Try East Eats free" button: open email sign-up when it exists, otherwise go straight to Google,
-  // otherwise bring the sign-in area (the setup note) into view.
+  // The promo's "Try East Eats free" button: start as a guest when that's on, otherwise open email sign-up,
+  // otherwise go straight to Google, otherwise bring the sign-in area (the setup note) into view.
   function startFree() {
+    if (guestReady) { void startGuest(); return; }
     if (emailReady) {
       setEmailMode('signup'); setEmailFocus(value => value + 1);
       requestAnimationFrame(() => document.getElementById('email-sign-in')?.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
@@ -643,7 +711,7 @@ export default function EastEatsApp() {
   }
   return <div className="app-shell" data-stage={stage}>
     <a href="#main" className="skip-link">Skip to content</a>
-    <header className="site-header"><a className="wordmark" href="/" onClick={event => { if (session?.user) { event.preventDefault(); returnToExplore(); } }} aria-label="East Eats home">east eats<span className="wordmark-dot">.</span></a><span className="header-note">find food you’ll love</span>{stage === 'login' && (emailReady ? <a className="button header-signin" href="#email-sign-in" onClick={event => { event.preventDefault(); setEmailMode('signin'); setEmailFocus(value => value + 1); document.getElementById('email-sign-in')?.scrollIntoView({ block: 'center' }); }}>Sign in</a> : <a className="button header-signin" href="/auth/login" aria-disabled={!googleReady} onClick={event => { if (!googleReady) event.preventDefault(); }}>Sign in</a>)}{session?.user && <button className="button options-access" aria-current={stage === 'options' ? 'page' : undefined} onClick={openOptions}>Options</button>}{session?.user && <button className="button account-access" aria-current={stage === 'account' ? 'page' : undefined} onClick={openAccount}>Account</button>}{mainNavigation}</header>
+    <header className="site-header"><a className="wordmark" href="/" onClick={event => { if (session?.user) { event.preventDefault(); returnToExplore(); } }} aria-label="East Eats home">east eats<span className="wordmark-dot">.</span></a><span className="header-note">find food you’ll love</span>{stage === 'login' && (emailReady ? <a className="button header-signin" href="#email-sign-in" onClick={event => { event.preventDefault(); setEmailMode('signin'); setEmailFocus(value => value + 1); document.getElementById('email-sign-in')?.scrollIntoView({ block: 'center' }); }}>Sign in</a> : <a className="button header-signin" href="/auth/login" aria-disabled={!googleReady} onClick={event => { if (!googleReady) event.preventDefault(); }}>Sign in</a>)}{session?.user && <button className="button options-access" aria-current={stage === 'options' ? 'page' : undefined} onClick={openOptions}>Options</button>}{session?.user && <button className="button account-access" aria-current={stage === 'account' ? 'page' : undefined} onClick={openAccount}>{session.user.guest ? 'Save my list' : 'Account'}</button>}{mainNavigation}</header>
     {session?.dataMode === 'demo' && session.user && <div className="demo-banner">Demo mode · Fictional restaurants and sample recommendations. No live scraping.</div>}
     {showTutorial && session?.user && profile && <FirstSearchTutorial stage={stage === 'explore' && (discoveryPhase === 'places' || discoveryPhase === 'reviews') && !results?.items.length ? 'search-loading' : stage} locationReady={Boolean(location) && geoStatus !== 'pending'} craving={queryDraft} hasResults={Boolean(results?.items.length)} searching={discoveryPhase === 'places' || discoveryPhase === 'reviews'} restaurantOpen={Boolean(selected)} onSkipCraving={() => setQueryDraft('')} onCloseRestaurant={closeDetails} onNewSearch={newSearch} onClose={dismissTutorial} />}
     {toast && <div className="confirmation-toast" role="status">{toast}<button className="text-button" aria-label="Dismiss meal confirmation" onClick={() => setToast('')}>×</button></div>}
@@ -654,11 +722,11 @@ export default function EastEatsApp() {
       {session?.user && pendingMeal && <section className="meal-checkin" aria-label="Meal check-in"><h2>How was {pendingMeal.restaurant.name}?</h2><p className="small">You picked this place on an earlier visit.</p><div className="meal-checkin-actions">{(['like', 'neutral', 'dislike'] as const).map(sentiment => <button className="button" key={sentiment} disabled={feedbackIds.length > 0} onClick={() => { void saveFeedback(pendingMeal.restaurantId, sentiment, true); }}>{sentiment === 'like' ? 'Like' : sentiment === 'neutral' ? 'Neutral' : 'Dislike'}</button>)}<button className="text-button" onClick={() => setPendingMeal(null)}>Not yet</button></div></section>}
       {stage === 'connection-error' && <section><h1>We couldn’t load your account yet.</h1><p>Your connection may have dropped. Try again to check your sign-in.</p><button className="button primary" onClick={() => { setStage('loading'); void boot(); }}>Retry connection</button></section>}
       {stage === 'loading' && <div className="empty" role="status"><Bowl className="loading-bowl" /><p>Getting the table ready…</p></div>}
-      {stage === 'login' && <FieldGuideHero promo={<PromoVideo onStart={startFree} />} demo={<HomepageDemo configured={Boolean(session?.configured)} />}>{inApp && <InAppBrowserNotice app={inApp} emailReady={emailReady} />}{(googleReady || !emailReady) && !(inApp && emailReady) && <a className={`button login-button ${!googleReady ? 'disabled' : ''}`} href='/auth/login' onClick={event => { if (!googleReady) event.preventDefault(); }} aria-disabled={!googleReady}><img src="/google-g.png" width="20" height="20" alt="" aria-hidden="true" />Continue with Google</a>}{emailReady && <div id="email-sign-in"><EmailAccount mode={emailMode} onModeChange={setEmailMode} focusKey={emailFocus} onSignedIn={async destination => { if (destination === '/delete-account') { window.location.assign(destination); return; } setEmailMode('closed'); setStage('loading'); await boot(); }} /></div>}{!session?.configured && <p className="small">Google sign-in is waiting for setup. Your account and recommendations will be available once it’s connected.</p>}{!session && <button className="button" onClick={() => { setStage('loading'); void boot(); }}>Retry connection</button>}</FieldGuideHero>}
+      {stage === 'login' && <FieldGuideHero promo={<PromoVideo onStart={startFree} />} demo={<HomepageDemo configured={Boolean(session?.configured)} onStart={guestReady ? () => { void startGuest(); } : undefined} />}>{deviceList && <section className="welcome-back" aria-labelledby="welcome-back-title"><h2 id="welcome-back-title">Welcome back.</h2>{deviceList.guest && guestReady ? <><p>Your last list, {deviceList.search.title}, is still on this device.</p><button className="button" disabled={busy === 'guest'} onClick={() => { void startGuest(deviceList); }}>Open my last list</button></> : <p>Sign in to pick up {deviceList.search.title} where you left off.</p>}</section>}{guestReady && <div className="guest-start"><button className="button primary start-guest" disabled={busy === 'guest'} onClick={() => { void startGuest(); }}>{busy === 'guest' ? 'Getting the table ready…' : 'Find my next meal'}</button><p className="small start-guest-note">No account needed. After your first search, you can make one to keep your list on any device.</p><p className="signin-divider"><span>Already have an account?</span></p></div>}{inApp && <InAppBrowserNotice app={inApp} emailReady={emailReady} />}{(googleReady || !emailReady) && !(inApp && emailReady) && <a className={`button login-button ${!googleReady ? 'disabled' : ''}`} href='/auth/login' onClick={event => { if (!googleReady) event.preventDefault(); }} aria-disabled={!googleReady}><img src="/google-g.png" width="20" height="20" alt="" aria-hidden="true" />Continue with Google</a>}{emailReady && <div id="email-sign-in"><EmailAccount mode={emailMode} onModeChange={setEmailMode} focusKey={emailFocus} openMode={guestReady ? 'signin' : 'signup'} onSignedIn={async destination => { if (destination === '/delete-account') { window.location.assign(destination); return; } setEmailMode('closed'); setStage('loading'); await boot(); }} /></div>}{!session?.configured && <p className="small">Google sign-in is waiting for setup. Your account and recommendations will be available once it’s connected.</p>}{!session && <button className="button" onClick={() => { setStage('loading'); void boot(); }}>Retry connection</button>}</FieldGuideHero>}
 
-      {stage === 'questionnaire' && <section className={profile ? 'taste-editor' : 'taste-quiz'}><p className="eyebrow">{profile ? 'Make it yours' : `Your taste · Question ${quizStep + 1} of ${3 + favorites.length}`}</p>{!profile && <progress className="quiz-progress" value={quizStep + 1} max={3 + favorites.length} aria-label="Signup progress" />}
+      {stage === 'questionnaire' && <section className={profile ? 'taste-editor' : 'taste-quiz'}><p className="eyebrow">{profile ? 'Make it yours' : `Your taste · Question ${quizStep + 1} of ${3 + favorites.length}`}</p>{!profile && <progress className="quiz-progress" value={quizStep + 1} max={3 + favorites.length} aria-label="Taste questions progress" />}
         <h1 className="quiz-heading" tabIndex={-1}>{profile ? 'Your taste preferences' : quizStep === 0 ? 'Where should we look near home?' : quizStep === 1 ? 'What’s your favorite restaurant?' : quizStep < 2 + favorites.length ? `What do you love about ${favorites[quizStep - 2]?.name}?` : 'What matters most right now?'}</h1>
-        {!profile && quizStep === 0 && <><p className="lede">Save a home address for nearby searches, or skip this question. Your address stays private to your account.</p><p className="small" role="status">{geoStatus === 'pending' ? 'Finding your location to suggest nearby addresses…' : gps ? 'Address suggestions start near your current location.' : 'Enter an address or area. Location access is optional.'}</p><button className="button" disabled={busy === 'location'} onClick={locate}>Use my location</button><HomeAddress locating={geoStatus === 'pending'} proximity={gps} key={session?.user?.id} value={homeAddress} onChange={updateHome} /></>}
+        {!profile && quizStep === 0 && <><p className="lede">Save a home address for nearby searches, or skip this question. Your address stays private to you.</p><p className="small" role="status">{geoStatus === 'pending' ? 'Finding your location to suggest nearby addresses…' : gps ? 'Address suggestions start near your current location.' : 'Enter an address or area. Location access is optional.'}</p><button className="button" disabled={busy === 'location'} onClick={locate}>Use my location</button><HomeAddress locating={geoStatus === 'pending'} proximity={gps} key={session?.user?.id} value={homeAddress} onChange={updateHome} /></>}
         {(profile || quizStep === 1) && <FavoritePicker editing={Boolean(profile)}><p className="lede">{profile ? "Add another favourite and tell us what you enjoy about it. You can keep up to five." : "Choose a restaurant you already love, so we can learn your taste. One is enough, and you can add up to five."}</p><p className="small" role="status">{geoStatus === 'pending' ? 'Finding your location before searching…' : gps || location ? 'We’ll look nearby first unless you enter a city.' : 'Enter a city to narrow your favorite restaurant search.'}</p>
         <form className="search-form" onSubmit={event => { event.preventDefault(); void searchFavorites(); }}><label>Restaurant name<input value={searchName} onChange={event => setSearchName(event.target.value)} maxLength={150} required placeholder="A favorite noodle shop…" /></label><label>City <span className="muted">(optional)</span><input value={searchCity} onChange={event => setSearchCity(event.target.value)} maxLength={100} placeholder="Any city" /></label><button className="button" disabled={busy === 'search' || geoStatus === 'pending'}>{busy === 'search' ? 'Searching…' : 'Find restaurant'}</button></form>
         {favoriteSearch?.phase === 'searching' && <p role="status" className="search-progress"><span className="search-spinner" aria-hidden="true" />Searching Google Maps… <span>We’re checking {favoriteSearch.query}{favoriteSearch.city ? ` in ${favoriteSearch.city}` : ''}. Results appear here as they arrive. <Link href="/questions" target="_blank" rel="noreferrer">Questions?</Link></span></p>}
@@ -674,7 +742,9 @@ export default function EastEatsApp() {
 
       {stage === 'options' && <><SearchOptions key={`${preferences.units}:${preferences.radiusKm}:${preferences.variety}`} value={preferences} onSave={saveOptions} onBack={() => setStage(optionsReturn.current)} />{preferenceWarning && <p className="message" role="status">{preferenceWarning}</p>}</>}
 
-      {stage === 'account' && session?.user && <section className="account-screen"><div className="account-heading"><h1>Your account</h1><button className="button" onClick={() => setStage(accountReturn.current)}>Back</button></div><AccountDetails key={session.user.id} user={session.user} demo={session.dataMode === 'demo'} onChange={user => setSession(current => current?.user?.id === user.id ? { ...current, user } : current)} /><HomeAddress locating={geoStatus === 'pending'} proximity={gps} value={homeAddress} onChange={updateHome} /><button className="button" onClick={() => { returnToExplore(); setShowTutorial(true); }}>Show tutorial</button><section className="account-preferences"><h2>Taste preferences</h2><p className="small">Update your favorites and what matters most when you eat out.</p><button className="button" onClick={() => setStage('questionnaire')}>Edit taste preferences</button></section><div className="account-actions"><button className="button" onClick={logout} disabled={busy === 'logout'}>{busy === 'logout' ? 'Signing out…' : 'Sign out'}</button><a className="text-button" href="/delete-account">Delete account</a></div></section>}
+      {stage === 'account' && session?.user?.guest && <section className="account-screen"><div className="account-heading"><h1>Save your list</h1><button className="button" onClick={() => setStage(accountReturn.current)}>Back</button></div><GuestAccount googleReady={googleReady} emailReady={emailReady} inApp={inApp} onSignedIn={accountSignedIn} onErase={eraseGuest} /><HomeAddress locating={geoStatus === 'pending'} proximity={gps} value={homeAddress} onChange={updateHome} /><button className="button" onClick={() => { returnToExplore(); setShowTutorial(true); }}>Show tutorial</button><section className="account-preferences"><h2>Taste preferences</h2><p className="small">Update your favorites and what matters most when you eat out.</p><button className="button" onClick={() => setStage('questionnaire')}>Edit taste preferences</button></section></section>}
+
+      {stage === 'account' && session?.user && !session.user.guest && <section className="account-screen"><div className="account-heading"><h1>Your account</h1><button className="button" onClick={() => setStage(accountReturn.current)}>Back</button></div><AccountDetails key={session.user.id} user={session.user} demo={session.dataMode === 'demo'} onChange={user => setSession(current => current?.user?.id === user.id ? { ...current, user } : current)} /><HomeAddress locating={geoStatus === 'pending'} proximity={gps} value={homeAddress} onChange={updateHome} /><button className="button" onClick={() => { returnToExplore(); setShowTutorial(true); }}>Show tutorial</button><section className="account-preferences"><h2>Taste preferences</h2><p className="small">Update your favorites and what matters most when you eat out.</p><button className="button" onClick={() => setStage('questionnaire')}>Edit taste preferences</button></section><div className="account-actions"><button className="button" onClick={logout} disabled={busy === 'logout'}>{busy === 'logout' ? 'Signing out…' : 'Sign out'}</button><a className="text-button" href="/delete-account">Delete account</a></div></section>}
 
       {stage === 'location' && <section className="search-composer" aria-labelledby="search-heading"><h1 id="search-heading">Where are we eating?</h1><p className="search-intro">Find food near home or somewhere new.</p>{!showTutorial && showSearchGuide && searchHistory.length === 0 && <aside className="field-note first-search-guide" aria-label="Your first search"><h2>Your first search</h2><p>Choose an address or use your location, add a craving if you have one, then press Start search. Results appear as we find them, and the spinner stays visible until the search finishes.</p><button className="text-button" onClick={() => setShowSearchGuide(false)}>Skip search guide</button></aside>}
         {session?.dataMode === 'demo' && <div className="city-shortcuts">{BAY_AREAS.map(area => <button key={area.label} className="button" onClick={() => { prepareLocation(area, area.label); setAddressField(current => ({ label: area.label, clear: false, version: current.version + 1 })); }}>{area.label}</button>)}</div>}
@@ -694,5 +764,6 @@ export default function EastEatsApp() {
     <SiteFooter />
     <SearchLoadingScreen active={stage === 'explore' && (discoveryPhase === 'places' || discoveryPhase === 'reviews') && !results?.items.length} searchKey={discoveryIntent?.id ?? ''} area={areaLabel} checkingReviews={discoveryPhase === 'reviews'} />
     {selected && <Details item={selected} actions={actionsFor(selected.restaurant)} onClose={closeDetails} />}
+    {savePrompt && session?.user?.guest && !selected && <SavePrompt googleReady={googleReady} emailReady={emailReady} inApp={inApp} onSignedIn={accountSignedIn} onClose={closeSavePrompt} />}
   </div>;
 }

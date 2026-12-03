@@ -9,7 +9,7 @@ test.describe('inside LinkedIn’s built-in browser', () => {
     await page.goto('/');
     const notice = page.getByRole('note');
     await expect(notice).toContainText('You’re in LinkedIn’s built-in browser.');
-    await expect(notice).toContainText('open East Eats in Safari or Chrome, or sign up with email below');
+    await expect(notice).toContainText('open East Eats in Safari or Chrome, or use email below');
     await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Create your account' })).toBeVisible();
     await notice.getByRole('button', { name: 'Copy link' }).click();

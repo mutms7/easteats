@@ -19,7 +19,7 @@ const PASSWORD='correct horse battery';
 beforeEach(()=>{
   vi.clearAllMocks();auth.cookieValues.clear();
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://project.supabase.co');vi.stubEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY','test-public-key');vi.stubEnv('APP_URL','https://east-eats.example');
-  auth.userClient.mockResolvedValue({auth:{signUp:auth.signUp,signInWithPassword:auth.signIn,resetPasswordForEmail:auth.reset,verifyOtp:auth.verifyOtp,exchangeCodeForSession:auth.exchange}});
+  auth.userClient.mockResolvedValue({auth:{getUser:async()=>({data:{user:null},error:{status:401}}),signUp:auth.signUp,signInWithPassword:auth.signIn,resetPasswordForEmail:auth.reset,verifyOtp:auth.verifyOtp,exchangeCodeForSession:auth.exchange}});
   auth.signUp.mockResolvedValue({data:{user:{id:'new-user'},session:null},error:null});
   auth.signIn.mockResolvedValue({data:{user:{id:'user'},session:{access_token:'token'}},error:null});
   auth.reset.mockResolvedValue({data:{},error:null});auth.verifyOtp.mockResolvedValue({error:null});
@@ -36,6 +36,23 @@ const bodies:Record<Route,Record<string,unknown>>={signup:{name:'  Fixture Diner
 const mocks:Record<Route,()=>ReturnType<typeof vi.fn>>={signup:()=>auth.signUp,signin:()=>auth.signIn,reset:()=>auth.reset,update:()=>auth.updateUser};
 const call=(route:Route,body:unknown=bodies[route],headers:Record<string,string>={})=>routes[route](new Request('https://east-eats.example/auth',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://east-eats.example',...headers},body:JSON.stringify(body)}));
 const noSupabaseCalls=()=>{for(const mock of Object.values(mocks))expect(mock()).not.toHaveBeenCalled();};
+
+describe('guests making or signing in to an account',()=>{
+  it('leave a transfer ticket for the guest only when the current session is a guest',async()=>{
+    vi.stubEnv('SUPABASE_SECRET_KEY','server-only-test-secret');
+    const guest={id:'0b5e4c8a-1111-4000-a000-000000000001',is_anonymous:true};
+    auth.userClient.mockResolvedValue({auth:{getUser:async()=>({data:{user:guest},error:null}),signUp:auth.signUp,signInWithPassword:auth.signIn}});
+    expect((await call('signup')).status).toBe(200);
+    expect(auth.setCookie).toHaveBeenCalledWith('east-eats-guest',expect.stringContaining(guest.id),expect.objectContaining({httpOnly:true}));
+    auth.setCookie.mockClear();
+    expect((await call('signin')).status).toBe(200);
+    expect(auth.setCookie).toHaveBeenCalledWith('east-eats-guest',expect.stringContaining(guest.id),expect.anything());
+    auth.setCookie.mockClear();
+    auth.userClient.mockResolvedValue({auth:{getUser:async()=>({data:{user:{id:'someone',is_anonymous:false}},error:null}),signUp:auth.signUp,signInWithPassword:auth.signIn}});
+    expect((await call('signin')).status).toBe(200);
+    expect(auth.setCookie).not.toHaveBeenCalledWith('east-eats-guest',expect.anything(),expect.anything());
+  });
+});
 
 describe('POST /auth/signup',()=>{
   it('creates a normalized account, remembers the return path, and never echoes the password',async()=>{
@@ -157,18 +174,22 @@ describe('email confirmation callback',()=>{
 describe('provider detection and labels',()=>{
   it('offers email only when the provider is on and sign-ups are open, and fails closed',async()=>{
     const settings=(value:unknown)=>vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify(value),{status:200}));
-    settings({external:{google:true,email:true},disable_signup:false});expect(await authProviders()).toEqual({google:true,email:true});
-    settings({external:{google:true,email:true},disable_signup:true});expect(await authProviders()).toEqual({google:true,email:false});
-    settings({external:{google:true,email:false}});expect(await authProviders()).toEqual({google:true,email:false});
-    vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('offline'));expect(await authProviders()).toEqual({google:false,email:false});
+    settings({external:{google:true,email:true},disable_signup:false});expect(await authProviders()).toEqual({google:true,email:true,guest:false});
+    settings({external:{google:true,email:true,anonymous_users:true},disable_signup:false});expect(await authProviders()).toEqual({google:true,email:true,guest:true});
+    settings({external:{google:true,email:true,anonymous_users:true},disable_signup:true});expect(await authProviders()).toEqual({google:true,email:false,guest:false});
+    settings({external:{google:true,email:true},disable_signup:true});expect(await authProviders()).toEqual({google:true,email:false,guest:false});
+    settings({external:{google:true,email:false}});expect(await authProviders()).toEqual({google:true,email:false,guest:false});
+    vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('offline'));expect(await authProviders()).toEqual({google:false,email:false,guest:false});
   });
   it('marks signed-out sessions configured when only email is available',async()=>{
     vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({external:{google:false,email:true}}),{status:200}));
     const body=await (await sessionRoute(new Request('https://east-eats.example/api/session'))).json();
-    expect(body.configured).toBe(true);expect(body.providers).toEqual({google:false,email:true});
+    expect(body.configured).toBe(true);expect(body.providers).toEqual({google:false,email:true,guest:false});
   });
   it('labels sign-in providers, preferring a linked Google identity',()=>{
     expect(accountDetails({id:'a',app_metadata:{provider:'email'}}).provider).toBe('email');
+    expect(accountDetails({id:'a',is_anonymous:true}).guest).toBe(true);
+    expect(accountDetails({id:'a',app_metadata:{provider:'email'}}).guest).toBe(false);
     expect(accountDetails({id:'a',app_metadata:{provider:'email',providers:['email','google']}}).provider).toBe('google');
     expect(accountDetails({id:'a',app_metadata:{provider:'<script>'}}).provider).toBeUndefined();
   });

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
-export type AccountUser = { id: string; email?: string; name?: string; pendingEmail?: string | null; provider?: 'email' | 'google' };
+export type AccountUser = { id: string; email?: string; name?: string; pendingEmail?: string | null; provider?: 'email' | 'google'; guest?: boolean };
 
 export default function AccountDetails({ user, demo, onChange }: { user: AccountUser; demo: boolean; onChange: (user: AccountUser) => void }) {
   const [name, setName] = useState(user.name ?? '');

@@ -4,7 +4,7 @@ export async function goToQuizStep(page: Page, target: number) {
   const quiz = page.locator('.taste-quiz');
   await expect(quiz).toBeVisible();
   for (let count = 0; count < 9; count++) {
-    const progress = quiz.getByRole('progressbar', { name: 'Signup progress' });
+    const progress = quiz.getByRole('progressbar', { name: 'Taste questions progress' });
     const current = Number(await progress.getAttribute('value')) - 1;
     if (current === target) return;
     await quiz.getByRole('button', { name: current > target ? 'Back' : /^(Next|Skip home address)$/, exact: true }).click();
