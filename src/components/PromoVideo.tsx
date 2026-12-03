@@ -6,6 +6,8 @@ import './promo-video.css';
 // The end card's "Try East Eats free" pill is baked into the video at this moment;
 // a real link is laid exactly over it from then on so it can be clicked.
 export const PROMO_CTA_AT = 4.85;
+// Measured peak of the promo's audio is -2.7 dBFS; 1.3x keeps it under 0 dBFS.
+export const PROMO_GAIN = 1.3;
 
 function PlayIcon() { return <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 11 7-11 7Z" /></svg>; }
 function PauseIcon() { return <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z" /></svg>; }
@@ -32,9 +34,10 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
   const soundBlocked = useRef(false);
   const reducedRef = useRef(false);
 
-  // The track peaks near -3 dB but averages about -20 dB, so plain gain would clip. Compress it, add gain, then limit,
-  // which plays it roughly 8 dB louder without distortion. Web Audio only starts inside a click, tap or key press,
-  // and the video is only routed through it once the context is running, so it can never go silent.
+  // The track peaks at -2.7 dB (averaging -20 dB), so a plain 1.3x gain (+2.3 dB) lifts it to a -0.4 dB peak without
+  // clipping. It's only gain on purpose: an earlier compressor and fast limiter made the bass pump and boom.
+  // Web Audio only starts inside a click, tap or key press, and the video is only routed through it once the
+  // context is running, so it can never go silent.
   function boostAudio() {
     const element = video.current;
     if (!element || audio.current) return;
@@ -44,10 +47,7 @@ export default function PromoVideo({ onStart }: { onStart: () => void }) {
     const context = new Context();
     void context.resume().catch(() => undefined).then(() => {
       if (context.state !== 'running') { audio.current = null; void context.close(); return; }
-      const compressor = new DynamicsCompressorNode(context, { threshold: -26, knee: 8, ratio: 4, attack: 0.004, release: 0.2 });
-      const gain = new GainNode(context, { gain: 2.5 });
-      const limiter = new DynamicsCompressorNode(context, { threshold: -2, knee: 0, ratio: 20, attack: 0.001, release: 0.08 });
-      context.createMediaElementSource(element).connect(compressor).connect(gain).connect(limiter).connect(context.destination);
+      context.createMediaElementSource(element).connect(new GainNode(context, { gain: PROMO_GAIN })).connect(context.destination);
       element.volume = 1;
       audio.current = 'boosted'; setBoosted(true);
     });

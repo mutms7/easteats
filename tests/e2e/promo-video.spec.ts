@@ -107,6 +107,15 @@ test('with reduced motion the promo rests on its end card with a working button'
 });
 
 test('promo sound comes on at the first click anywhere, louder, and stays off once someone mutes it', async ({ page }) => {
+  // Record the audio graph: louder means one plain gain that keeps the -2.7 dB peak under 0 dB, never a compressor
+  // or limiter (those made the bass pump and boom).
+  await page.addInitScript(() => {
+    const seen: { compressors: number; gains: number[] } = { compressors: 0, gains: [] };
+    (window as unknown as { __audio: typeof seen }).__audio = seen;
+    const Compressor = window.DynamicsCompressorNode, Gain = window.GainNode;
+    window.DynamicsCompressorNode = class extends Compressor { constructor(...args: ConstructorParameters<typeof Compressor>) { super(...args); seen.compressors++; } };
+    window.GainNode = class extends Gain { constructor(...args: ConstructorParameters<typeof Gain>) { super(...args); seen.gains.push(this.gain.value); } };
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
   const promo = await open(page, { google: true, email: true });
   await expect(promo).toHaveAttribute('data-state', 'playing');
@@ -117,6 +126,11 @@ test('promo sound comes on at the first click anywhere, louder, and stays off on
   await expect.poll(() => media.evaluate((element: HTMLVideoElement) => element.muted)).toBe(false);
   await expect(promo).toHaveAttribute('data-state', 'playing');
   await expect(promo).toHaveAttribute('data-audio', 'boosted');
+  const graph = await page.evaluate(() => (window as unknown as { __audio: { compressors: number; gains: number[] } }).__audio);
+  expect(graph.compressors).toBe(0);
+  expect(graph.gains).toHaveLength(1);
+  expect(graph.gains[0]).toBeGreaterThan(1);
+  expect(20 * Math.log10(graph.gains[0]) - 2.7).toBeLessThan(0);
   await expect(promo.getByRole('button', { name: 'Turn promo sound off' })).toHaveAttribute('aria-pressed', 'true');
   await promo.getByRole('button', { name: 'Turn promo sound off' }).click();
   await page.getByText('East Asian favorites, picked for your taste.').click();

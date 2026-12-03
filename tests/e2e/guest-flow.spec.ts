@@ -16,7 +16,7 @@ async function lastLink(request: APIRequestContext, email: string) {
 }
 async function startAsGuest(page: Page) {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Find my next meal', exact: true }).click();
+  await page.getByRole('button', { name: 'Try it now', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Where should we look near home?' })).toBeVisible();
   const user = await currentUser(page);
   expect(user?.guest).toBe(true);
@@ -29,10 +29,12 @@ test.describe('with guest mode on', () => {
 
   test('anyone can start without an account, and closing the tab keeps their visit @smoke', async ({ page, context }) => {
     await page.goto('/');
+    // The first screen is one way in, with no sign-in buttons or forms.
+    await expect(page.getByRole('button', { name: 'Try it now', exact: true })).toBeVisible();
     await expect(page.getByText('No account needed.')).toBeVisible();
-    await expect(page.getByText('Already have an account?')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Continue with Google', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sign in with email', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Continue with Google', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Sign in with email', exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('Email', { exact: true })).toHaveCount(0);
     const guest = await startAsGuest(page);
     await expect(page.getByRole('button', { name: 'Save my list', exact: true })).toBeVisible();
     await page.close();
@@ -92,12 +94,22 @@ test.describe('with guest mode on', () => {
     expect(await calls(request)).toContainEqual({ type: 'rpc', name: 'adopt_guest', body: { p_guest: guest.id, p_user: existing!.id } });
   });
 
+  test('returning people can still sign in from the header link', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Try it now', exact: true })).toBeVisible();
+    await page.getByRole('banner').getByRole('link', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByText('Sign in to your account')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Continue with Google', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Email', { exact: true })).toBeFocused();
+    await expect(page.getByLabel('Name', { exact: true })).toHaveCount(0);
+  });
+
   test('a guest can erase everything, and starts fresh afterwards', async ({ page, request }) => {
     const guest = await startAsGuest(page);
     await page.getByRole('button', { name: 'Save my list', exact: true }).click();
     await page.getByRole('button', { name: 'Erase my guest data', exact: true }).click();
     await page.getByRole('button', { name: 'Erase everything', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Find my next meal', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Try it now', exact: true })).toBeVisible();
     expect(await currentUser(page)).toBeNull();
     expect(await calls(request)).toContainEqual({ type: 'delete-user', id: guest.id });
   });
