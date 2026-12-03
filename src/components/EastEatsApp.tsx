@@ -19,10 +19,11 @@ import { classifyRestaurant, CUISINES, FOOD_TYPES } from '@/lib/food-taxonomy';
 import HomepageDemo from './HomepageDemo';
 import PromoVideo from './PromoVideo';
 import SiteFooter from './SiteFooter';
+import InAppBrowserNotice from './InAppBrowserNotice';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { DiscoverInput, DiscoverResponse, Favorite, FeedbackItem, FeedbackSentiment, Location, MealCheckin, RankedRestaurant, RefreshJob, Restaurant, SavedLocation, SavedSearch, SavedSearchSummary, TasteInput, TasteProfile } from '@/lib/contracts';
 import { parseTasteGoal, TASTE_GOAL_OPTIONS, type TasteGoal } from '@/lib/taste-goals';
-import { authNotice, distanceLabel, favoriteFromRestaurant, goalDraftKey, mergeDiscoveryResults, parseDraft, parseGoalDraft, priceLabel, REASONS, safeExternalUrl, toggleReason, validFavorites } from './ui-helpers';
+import { authNotice, inAppBrowser, distanceLabel, favoriteFromRestaurant, goalDraftKey, mergeDiscoveryResults, parseDraft, parseGoalDraft, priceLabel, REASONS, safeExternalUrl, toggleReason, validFavorites } from './ui-helpers';
 
 const RestaurantMap = dynamic(() => import('./RestaurantMap'), { ssr: false, loading: () => <div className="empty">Loading map…</div> });
 type Session = { tutorialCompleted?: boolean; user: AccountUser | null; configured: boolean; providers?: { google: boolean; email: boolean }; demo: boolean; dataMode: 'live' | 'demo'; profile: TasteProfile | null; answers: TasteInput | null; personalized?:boolean; warning?:string; homeAddress?: SavedLocation | null };
@@ -138,6 +139,7 @@ export default function EastEatsApp() {
   const [busy, setBusy] = useState('');
   const [emailMode, setEmailMode] = useState<EmailMode>('closed');
   const [emailFocus, setEmailFocus] = useState(0);
+  const [inApp, setInApp] = useState<string | null>(null);
   const [searchName, setSearchName] = useState('');
   const [searchCity, setSearchCity] = useState('');
   const [searchResults, setSearchResults] = useState<Restaurant[] | null>(null);
@@ -318,6 +320,9 @@ export default function EastEatsApp() {
     mounted.current = true; void boot();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     const signInNotice = authNotice(window.location.search);
+    // Detected after mount so the server render and first client render match.
+    const app = inAppBrowser(navigator.userAgent);
+    if (app) { setInApp(app); setEmailMode(mode => mode === 'closed' ? 'signup' : mode); }
     if (signInNotice) setNotice(signInNotice);
     return () => { mounted.current = false; bootVersion.current += 1; favoriteRequest.current?.abort(); historyRequest.current?.abort(); };
   }, [boot]);
@@ -649,7 +654,7 @@ export default function EastEatsApp() {
       {session?.user && pendingMeal && <section className="meal-checkin" aria-label="Meal check-in"><h2>How was {pendingMeal.restaurant.name}?</h2><p className="small">You picked this place on an earlier visit.</p><div className="meal-checkin-actions">{(['like', 'neutral', 'dislike'] as const).map(sentiment => <button className="button" key={sentiment} disabled={feedbackIds.length > 0} onClick={() => { void saveFeedback(pendingMeal.restaurantId, sentiment, true); }}>{sentiment === 'like' ? 'Like' : sentiment === 'neutral' ? 'Neutral' : 'Dislike'}</button>)}<button className="text-button" onClick={() => setPendingMeal(null)}>Not yet</button></div></section>}
       {stage === 'connection-error' && <section><h1>We couldn’t load your account yet.</h1><p>Your connection may have dropped. Try again to check your sign-in.</p><button className="button primary" onClick={() => { setStage('loading'); void boot(); }}>Retry connection</button></section>}
       {stage === 'loading' && <div className="empty" role="status"><Bowl className="loading-bowl" /><p>Getting the table ready…</p></div>}
-      {stage === 'login' && <FieldGuideHero promo={<PromoVideo onStart={startFree} />} demo={<HomepageDemo configured={Boolean(session?.configured)} />}>{(googleReady || !emailReady) && <a className={`button login-button ${!googleReady ? 'disabled' : ''}`} href='/auth/login' onClick={event => { if (!googleReady) event.preventDefault(); }} aria-disabled={!googleReady}><img src="/google-g.png" width="20" height="20" alt="" aria-hidden="true" />Continue with Google</a>}{emailReady && <div id="email-sign-in"><EmailAccount mode={emailMode} onModeChange={setEmailMode} focusKey={emailFocus} onSignedIn={async destination => { if (destination === '/delete-account') { window.location.assign(destination); return; } setEmailMode('closed'); setStage('loading'); await boot(); }} /></div>}{!session?.configured && <p className="small">Google sign-in is waiting for setup. Your account and recommendations will be available once it’s connected.</p>}{!session && <button className="button" onClick={() => { setStage('loading'); void boot(); }}>Retry connection</button>}</FieldGuideHero>}
+      {stage === 'login' && <FieldGuideHero promo={<PromoVideo onStart={startFree} />} demo={<HomepageDemo configured={Boolean(session?.configured)} />}>{inApp && <InAppBrowserNotice app={inApp} emailReady={emailReady} />}{(googleReady || !emailReady) && !(inApp && emailReady) && <a className={`button login-button ${!googleReady ? 'disabled' : ''}`} href='/auth/login' onClick={event => { if (!googleReady) event.preventDefault(); }} aria-disabled={!googleReady}><img src="/google-g.png" width="20" height="20" alt="" aria-hidden="true" />Continue with Google</a>}{emailReady && <div id="email-sign-in"><EmailAccount mode={emailMode} onModeChange={setEmailMode} focusKey={emailFocus} onSignedIn={async destination => { if (destination === '/delete-account') { window.location.assign(destination); return; } setEmailMode('closed'); setStage('loading'); await boot(); }} /></div>}{!session?.configured && <p className="small">Google sign-in is waiting for setup. Your account and recommendations will be available once it’s connected.</p>}{!session && <button className="button" onClick={() => { setStage('loading'); void boot(); }}>Retry connection</button>}</FieldGuideHero>}
 
       {stage === 'questionnaire' && <section className={profile ? 'taste-editor' : 'taste-quiz'}><p className="eyebrow">{profile ? 'Make it yours' : `Your taste · Question ${quizStep + 1} of ${3 + favorites.length}`}</p>{!profile && <progress className="quiz-progress" value={quizStep + 1} max={3 + favorites.length} aria-label="Signup progress" />}
         <h1 className="quiz-heading" tabIndex={-1}>{profile ? 'Your taste preferences' : quizStep === 0 ? 'Where should we look near home?' : quizStep === 1 ? 'What’s your favorite restaurant?' : quizStep < 2 + favorites.length ? `What do you love about ${favorites[quizStep - 2]?.name}?` : 'What matters most right now?'}</h1>

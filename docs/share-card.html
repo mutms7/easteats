@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Jakarta;src:url('../public/fonts/plus-jakarta-sans-latin.woff2') format('woff2');font-weight:400 800}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1200px;height:630px;overflow:hidden;background:#fff;font-family:Jakarta,Arial,sans-serif;color:#191919}
+.card{display:grid;grid-template-columns:560px 1fr;width:1200px;height:630px}
+.photo{position:relative;background:url('../public/videos/east-eats-promo-poster.jpg') 47% 50%/auto 104% no-repeat}
+.photo::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,0) 70%,rgba(255,255,255,.35) 100%)}
+.copy{position:relative;display:flex;flex-direction:column;justify-content:center;padding:0 64px 0 60px;background:radial-gradient(circle at 70% 40%,#FFF4F1 0,#fff 62%)}
+.brand{display:flex;align-items:center;gap:18px;margin-bottom:34px}
+.brand svg{width:84px;height:84px;filter:drop-shadow(0 10px 18px rgba(225,45,18,.28))}
+.word{font-size:76px;font-weight:800;letter-spacing:-3.5px;color:#E12D12;line-height:1}
+h1{font-size:50px;line-height:1.08;font-weight:800;letter-spacing:-1.6px;margin-bottom:20px}
+p{font-size:26px;line-height:1.35;color:#4a4a4a;font-weight:500;max-width:520px}
+.url{position:absolute;left:60px;bottom:44px;font-size:22px;font-weight:700;color:#E12D12;display:flex;align-items:center;gap:10px}
+.url span{display:inline-block;padding:9px 20px;border-radius:999px;background:#E12D12;color:#fff}
+</style></head>
+<body><div class="card">
+  <div class="photo"></div>
+  <div class="copy">
+    <div class="brand"><svg viewBox="0 0 192 192"><rect width="192" height="192" rx="42" fill="#E12D12"/><path d="M42 86h108c-4 35-23 53-54 53S46 121 42 86Z" fill="#fff"/><path d="M73 41c-13 14 10 18 0 32m25-37c-13 14 10 18 0 32m25-24c-13 14 10 18 0 32M71 150h50" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round"/></svg><div class="word">east eats.</div></div>
+    <h1>Find East Asian food you’ll actually love.</h1>
+    <p>Ranked by what reviews say about the food, matched to your taste.</p>
+    <div class="url"><span>Try it free</span>easteats.vercel.app</div>
+  </div>
+</div></body></html>

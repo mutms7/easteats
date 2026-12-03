@@ -16,6 +16,17 @@ export function authNotice(search: string): string {
   if (params.get('auth') === 'failed' || params.has('error')) return LINK_FAILED_MESSAGE;
   return '';
 }
+// Links shared on LinkedIn and other social apps open in that app's built-in browser. Google refuses to sign
+// anyone in there (Error 403: disallowed_useragent), and an emailed link opens in a different browser, so
+// the sign-in screen names the app and suggests opening East Eats in Safari or Chrome instead.
+const IN_APP_BROWSERS: [RegExp, string][] = [
+  [/LinkedInApp/i, 'LinkedIn'], [/Instagram/i, 'Instagram'], [/FBAN|FBAV|FB_IAB|FBIOS/i, 'Facebook'], [/Snapchat/i, 'Snapchat'],
+  [/musical_ly|BytedanceWebview|TikTok/i, 'TikTok'], [/MicroMessenger/i, 'WeChat'], [/\bLine\//, 'LINE'], [/Twitter/i, 'X'],
+  [/; wv\)/, 'this app'],
+];
+export function inAppBrowser(userAgent: string): string | null {
+  return IN_APP_BROWSERS.find(([pattern]) => pattern.test(userAgent))?.[1] ?? null;
+}
 export function toggleReason(favorite: Favorite, reason: string): Favorite {
   return { ...favorite, reasons: favorite.reasons.includes(reason) ? favorite.reasons.filter(value => value !== reason) : [...favorite.reasons, reason] };
 }

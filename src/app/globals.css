@@ -200,3 +200,4 @@
 .delete-email-sign-in{max-width:380px;margin-top:8px}
 .email-forgot{margin:-4px 0 10px;text-align:right}.email-forgot .text-button{min-height:44px;padding:8px 0}.email-help-intro{color:var(--muted);margin:-6px 0 14px}
 .reset-form{max-width:380px;margin-top:8px}.reset-done:focus,.email-sent:focus{outline:2px solid var(--ink);outline-offset:3px}
+.in-app-notice{border:1px solid #FFC9BA;background:var(--brand-tint);border-radius:16px;padding:16px 18px;margin:0 0 16px;font-size:14px;line-height:1.55}.in-app-notice p{margin:0 0 8px}.in-app-notice .in-app-title{font-weight:750;color:#9E210C;font-size:15px}.in-app-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:6px}.in-app-actions .button{min-height:44px;padding:10px 18px;background:#fff}

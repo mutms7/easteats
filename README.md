@@ -99,6 +99,7 @@ Fill in the relevant values in `.env.local`:
 | `ANTHROPIC_API_KEY` | Anthropic API key for taste and review analysis |
 | `NEXT_PUBLIC_MAPTILER_KEY` | Public MapTiler key for maps and geocoding |
 | `WORKER_SECRET`, `APIFY_WEBHOOK_SECRET` | Secrets for authenticated background processing |
+| `STATS_KEY` | Optional. A private key (16+ characters) that unlocks the sign-up counter at `/api/stats?key=...`. Without it the counter answers 403 |
 
 Additional options, including model selection and spending limits, are documented in [`.env.example`](.env.example).
 
