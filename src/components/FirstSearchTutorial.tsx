@@ -23,7 +23,7 @@ const steps = [
   { target: '.search-toolbar', title: 'Flavor awaits!', text: 'Your first search may take up to a minute, flavor awaits! Places appear as we find them, and the spinner stays visible while we check the food details.' },
   { target: '.restaurant-list .restaurant-card:first-child .restaurant-title', title: 'Take a closer look', text: 'Select the highlighted restaurant name to open its food details, review evidence, hours, and directions.' },
   { target: '.detail-dialog .restaurant-actions', title: 'Keep a place or choose your meal', text: 'Save bookmarks a place, Like and Dislike shape your recommendations, and Eat here records your meal choice so we can ask how it was next time. You can try these controls now, or continue without choosing.' },
-  { target: '.bottom-nav', title: 'Find your way around', text: 'Explore returns to your search, Saved keeps your bookmarked and liked places, and Taste lets you change your favorites. Account and Options are at the top whenever you need them.' },
+  { target: '.bottom-nav', title: 'Find your way around', text: 'Explore returns to your search, Saved keeps your bookmarked and liked places, and Taste lets you change your favorites. Home, Options, and Account (Save my list until you make an account) are at the top whenever you need them.' },
 ];
 
 export default function FirstSearchTutorial({ stage, locationReady, craving, hasResults, searching, restaurantOpen, onSkipCraving, onCloseRestaurant, onNewSearch, onClose }: Props) {

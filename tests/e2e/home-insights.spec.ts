@@ -122,7 +122,7 @@ test('skip link stays clipped until keyboard focus, then appears at the viewport
   await fixtures(page, home); await page.goto('/'); await page.getByRole('button', { name: 'Start search', exact: true }).click(); await expect(page.locator('.restaurant-card')).toHaveCount(1);
   const skip = page.getByRole('link', { name: 'Skip to content', exact: true });
   expect(await skip.evaluate(element => getComputedStyle(element).clipPath)).toBe('inset(50%)');
-  await page.getByRole('link', { name: 'East Eats home', exact: true }).focus();
+  await page.getByRole('link', { name: 'East Eats, back to my list', exact: true }).focus();
   await page.keyboard.press('Shift+Tab'); await expect(skip).toBeFocused();
   expect(await skip.evaluate(element => getComputedStyle(element).clipPath)).toBe('none');
   const bounds = await skip.boundingBox(); expect(bounds?.y).toBe(8);

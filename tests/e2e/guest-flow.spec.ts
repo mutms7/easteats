@@ -114,7 +114,13 @@ test.describe('with guest mode on', () => {
     expect((await currentUser(page))?.id).toBe(guest.id);
     await page.reload();
     await page.getByRole('banner').getByRole('button', { name: 'Home', exact: true }).click();
+    // Every way back from the home screen agrees: the main button, the demo's button and the logo.
+    await expect(page.locator('.hd-account-cta')).toHaveText('Back to my list');
     await page.getByRole('button', { name: 'Back to my list', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Where should we look near home?' })).toBeVisible();
+    await page.getByRole('banner').getByRole('button', { name: 'Home', exact: true }).click();
+    await page.getByRole('link', { name: 'East Eats, back to my list', exact: true }).click();
+    // Mid-questions, the logo returns to the same question instead of an empty Explore.
     await expect(page.getByRole('heading', { name: 'Where should we look near home?' })).toBeVisible();
     expect((await currentUser(page))?.id).toBe(guest.id);
   });
