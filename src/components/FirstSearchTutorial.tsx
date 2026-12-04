@@ -121,11 +121,18 @@ export default function FirstSearchTutorial({ stage, locationReady, craving, has
     }
     const observer = new ResizeObserver(() => position());
     position();
-    // The page above the target can grow (search history loading in), which moves the target without resizing it.
-    observer.observe(card); observer.observe(target); observer.observe(document.body);
-    let frame = 0;
-    const replaced = new MutationObserver(() => { if (target && !target.isConnected && !frame) frame = requestAnimationFrame(() => { frame = 0; position(); }); });
-    replaced.observe(document.body, { childList: true, subtree: true });
+    observer.observe(card);
+    // Follow the target when it moves within the page: it can grow, be re-rendered, or shift when something above it
+    // loads or a web font swaps in. This compares positions in page terms once a frame, so ordinary scrolling (which
+    // moves the page and the guide together) never triggers anything.
+    const where = () => {
+      if (!target?.isConnected) return 'gone';
+      const box = target.getBoundingClientRect(), at = origin();
+      return [box.top - at.y, box.left - at.x, box.width, box.height].map(Math.round).join();
+    };
+    let last = where(), frame = 0;
+    const watch = () => { const now = where(); if (now !== last) { position(); last = where(); } frame = requestAnimationFrame(watch); };
+    frame = requestAnimationFrame(watch);
     // Only a width change (rotation, window resize) moves the guide. A phone keyboard opening changes the height
     // alone, and moving the guide then made it jump while someone was typing.
     let lastWidth = window.innerWidth;
@@ -133,7 +140,7 @@ export default function FirstSearchTutorial({ stage, locationReady, craving, has
     window.addEventListener('resize', resized);
     return () => {
       if (target) unmark(target);
-      cancelAnimationFrame(frame); replaced.disconnect();
+      cancelAnimationFrame(frame);
       observer.disconnect(); window.removeEventListener('resize', resized);
     };
   }, [active, lesson.target, empty, dialogHost, step, stage]);

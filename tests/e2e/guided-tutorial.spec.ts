@@ -167,13 +167,18 @@ test('the guide and click cue are part of the page, so they scroll with it inste
   await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBeGreaterThan(0);
   expect(await gap()).toEqual(before);
   // Typing in the highlighted field (a phone keyboard opening only changes the height) leaves the guide where it is.
+  // Something loading above the target (or a web font swapping in) pushes it down the page; the guide follows.
+  await page.evaluate(() => { const spacer = document.createElement('div'); spacer.style.height = '40px'; spacer.id = 'layout-shift'; document.querySelector('.tutorial-target')!.before(spacer); });
+  await expect.poll(gap).toEqual(before);
+  await page.evaluate(() => document.getElementById('layout-shift')!.remove());
+  await expect.poll(gap).toEqual(before);
   // The section can grow as suggestions load, so measure from its bottom edge: the guide stays just under it.
   const under = () => page.evaluate(() => Math.round(document.querySelector('.tutorial-coach')!.getBoundingClientRect().top - document.querySelector('.tutorial-target')!.getBoundingClientRect().bottom));
   const underBefore = await under();
   await page.setViewportSize({ width: 375, height: 480 });
   await page.getByRole('combobox', { name: 'Address or area' }).fill('Waterloo');
   await expect(page.getByRole('option', { name: fixtureHome.label })).toBeVisible();
-  expect(await under()).toBe(underBefore);
+  await expect.poll(under).toBe(underBefore);
   await expect(page.locator('.tutorial-coach')).toHaveAttribute('data-side', 'below');
 });
 
