@@ -189,11 +189,17 @@ test('a guest whose session was lost can reopen their last list from this device
 
 test('signing out of an account removes the copy kept on this device', async ({ page }) => {
   await searchFixtures(page);
-  await page.route('**/auth/logout', route => route.fulfill({ json: { ok: true } }));
+  // Like the real server, the session reads as signed out once the sign-out has gone through; otherwise the app
+  // would load the account straight back and save its list again.
+  await page.route('**/auth/logout', async route => {
+    await page.route('**/api/session', session => session.fulfill({ json: { user: null, configured: true, providers: { google: true, email: true }, demo: false, dataMode: 'live', profile: null, answers: null } }));
+    await route.fulfill({ json: { ok: true } });
+  });
   await page.goto('/');
   await expect(page.locator('.restaurant-card')).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => localStorage.getItem('east-eats:device:v1'))).not.toBeNull();
   await page.getByRole('button', { name: 'Account', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('east-eats:device:v1'))).toBeNull();
+  await expect(page.getByRole('button', { name: 'Try it now', exact: true }).or(page.getByRole('link', { name: 'Continue with Google', exact: true }))).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('east-eats:device:v1'))).toBeNull();
 });
