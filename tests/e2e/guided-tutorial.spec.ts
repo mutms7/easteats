@@ -145,3 +145,51 @@ for (const width of [375, 1440]) {
   });
 }
 
+
+test('the guide and click cue are part of the page, so they scroll with it instead of trailing behind', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await guidedFixtures(page);
+  await page.goto('/');
+  const guide = page.locator('.tutorial-coach');
+  await expect(guide).toHaveAttribute('data-step', '0');
+  await expect(guide).toHaveCSS('position', 'absolute');
+  await expect(page.locator('.tutorial-click-cue')).toHaveCSS('position', 'absolute');
+  // Stop the page from re-running any layout code on scroll: if positions were driven by a scroll handler, they'd
+  // freeze here and drift away from the target.
+  const gap = () => page.evaluate(() => {
+    const target = document.querySelector('.tutorial-target')!.getBoundingClientRect();
+    const coach = document.querySelector('.tutorial-coach')!.getBoundingClientRect();
+    const cue = document.querySelector('.tutorial-click-cue')!.getBoundingClientRect();
+    return [Math.round(coach.top - target.top), Math.round(coach.left - target.left), Math.round(cue.top - target.top)];
+  });
+  const before = await gap();
+  await page.evaluate(() => { window.addEventListener('scroll', event => event.stopImmediatePropagation(), { capture: true }); window.scrollBy(0, 220); });
+  await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBeGreaterThan(0);
+  expect(await gap()).toEqual(before);
+  // Typing in the highlighted field (a phone keyboard opening only changes the height) leaves the guide where it is.
+  // The section can grow as suggestions load, so measure from its bottom edge: the guide stays just under it.
+  const under = () => page.evaluate(() => Math.round(document.querySelector('.tutorial-coach')!.getBoundingClientRect().top - document.querySelector('.tutorial-target')!.getBoundingClientRect().bottom));
+  const underBefore = await under();
+  await page.setViewportSize({ width: 375, height: 480 });
+  await page.getByRole('combobox', { name: 'Address or area' }).fill('Waterloo');
+  await expect(page.getByRole('option', { name: fixtureHome.label })).toBeVisible();
+  expect(await under()).toBe(underBefore);
+  await expect(page.locator('.tutorial-coach')).toHaveAttribute('data-side', 'below');
+});
+
+test.describe('on a touch phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test('the click cue is a tap, not a mouse pointer', async ({ page }) => {
+    await guidedFixtures(page);
+    await page.goto('/');
+    await expect(page.locator('.tutorial-coach')).toHaveAttribute('data-step', '0');
+    await expect(page.locator('.tutorial-tap-dot')).toBeVisible();
+    await expect(page.locator('.tutorial-click-cue img')).toBeHidden();
+    const dot = (await page.locator('.tutorial-tap-dot').boundingBox())!;
+    const field = (await page.getByRole('combobox', { name: 'Address or area' }).boundingBox())!;
+    // The fingertip sits on the middle of the control it's asking for.
+    expect(Math.abs(dot.x + dot.width / 2 - (field.x + field.width / 2))).toBeLessThan(6);
+    expect(Math.abs(dot.y + dot.height / 2 - (field.y + field.height / 2))).toBeLessThan(6);
+    await page.screenshot({ path: test.info().outputPath('tap-cue.png') });
+  });
+});

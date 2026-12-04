@@ -73,6 +73,17 @@ export default function FirstSearchTutorial({ stage, locationReady, craving, has
     if (window.innerWidth < 760 && initial.bottom + guideHeight + 32 > window.innerHeight - bottomInset() && initial.top - guideHeight < 32) {
       window.scrollBy({ top: initial.top - 16, behavior: 'instant' });
     }
+    // The guide and the tap cue sit in the page itself (position: absolute), so they scroll with the content
+    // instead of being chased by a scroll handler, which lagged behind in phone in-app browsers like LinkedIn's.
+    // Measurements are in viewport terms, so convert them to the coordinates of the box they're placed in.
+    const origin = () => {
+      const parent = card.offsetParent as HTMLElement | null;
+      if (!parent || parent === document.body && getComputedStyle(parent).position === 'static') return { x: -window.scrollX, y: -window.scrollY };
+      const box = parent.getBoundingClientRect();
+      return { x: box.left + parent.clientLeft - parent.scrollLeft, y: box.top + parent.clientTop - parent.scrollTop };
+    };
+    // Keep the side chosen for this step, so typing (and the suggestions list growing) doesn't flip the guide around.
+    let lockedSide: string | null = null;
     function position() {
       if (!target || !card) return;
       // Some answers re-render the highlighted section (Use my location replaces it), so follow the new one.
@@ -92,36 +103,38 @@ export default function FirstSearchTutorial({ stage, locationReady, craving, has
       ];
       const clickTarget = clickSelectors[step] ? document.querySelector<HTMLElement>(clickSelectors[step]!) : null;
       const clickRect = clickTarget?.getBoundingClientRect();
-      setCursorStyle(clickRect && clickRect.bottom > 0 && clickRect.top < window.innerHeight ? { left: clickRect.left + clickRect.width / 2 - 4, top: clickRect.top + clickRect.height / 2 - 2 } : { display: 'none' });
+      const at = origin();
+      setCursorStyle(clickRect && clickRect.width > 0 ? { left: clickRect.left + clickRect.width / 2 - 4 - at.x, top: clickRect.top + clickRect.height / 2 - 2 - at.y } : { display: 'none' });
       const left = Math.max(16, Math.min(rect.left, window.innerWidth - width - 16));
       const below = rect.bottom + 16;
       const above = rect.top - height - 16;
-      let top: number;
-      let side: string;
-      // On wider screens, keep the guide beside the live form or dialog.
-      if (rect.right + width + 32 <= window.innerWidth) {
-        top = Math.max(16, Math.min(rect.top, bottomLimit - height));
-        side = 'right';
-        setPlacement({ style: { top, left: rect.right + 16, width }, side });
-        return;
+      let side = lockedSide;
+      if (!side) {
+        // On wider screens, keep the guide beside the live form or dialog.
+        if (rect.right + width + 32 <= window.innerWidth) side = 'right';
+        else if (below + height <= bottomLimit || above < 16) side = 'below';
+        else side = 'above';
+        lockedSide = side;
       }
-      if (below + height <= bottomLimit) { top = below; side = 'below'; }
-      else if (above >= 16) { top = Math.min(above, bottomLimit - height); side = 'above'; }
-      else { top = Math.max(16, bottomLimit - height); side = 'below'; }
-      setPlacement({ style: { top, left, width }, side });
+      if (side === 'right') { setPlacement({ style: { top: rect.top - at.y, left: rect.right + 16 - at.x, width }, side }); return; }
+      setPlacement({ style: { top: (side === 'below' ? below : above) - at.y, left: left - at.x, width }, side });
     }
     const observer = new ResizeObserver(() => position());
     position();
-    observer.observe(card); observer.observe(target);
+    // The page above the target can grow (search history loading in), which moves the target without resizing it.
+    observer.observe(card); observer.observe(target); observer.observe(document.body);
     let frame = 0;
     const replaced = new MutationObserver(() => { if (target && !target.isConnected && !frame) frame = requestAnimationFrame(() => { frame = 0; position(); }); });
     replaced.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener('resize', position);
-    window.addEventListener('scroll', position, true);
+    // Only a width change (rotation, window resize) moves the guide. A phone keyboard opening changes the height
+    // alone, and moving the guide then made it jump while someone was typing.
+    let lastWidth = window.innerWidth;
+    const resized = () => { if (window.innerWidth === lastWidth) return; lastWidth = window.innerWidth; lockedSide = null; position(); };
+    window.addEventListener('resize', resized);
     return () => {
       if (target) unmark(target);
       cancelAnimationFrame(frame); replaced.disconnect();
-      observer.disconnect(); window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true);
+      observer.disconnect(); window.removeEventListener('resize', resized);
     };
   }, [active, lesson.target, empty, dialogHost, step, stage]);
 
@@ -145,7 +158,7 @@ export default function FirstSearchTutorial({ stage, locationReady, craving, has
     </div></div>
   </aside>
   <button className={`button tutorial-skip${stage === 'explore' ? ' with-navigation' : ''}`} disabled={saving} onClick={() => void finish()}>Skip tutorial</button>
-  <span className="tutorial-click-cue" style={cursorStyle} aria-hidden="true"><span className="tutorial-click-ring" /><img src="/images/tutorial/click-pointer.svg" alt="" width="48" height="48" /></span>
+  <span className="tutorial-click-cue" style={cursorStyle} aria-hidden="true"><span className="tutorial-click-ring" /><span className="tutorial-tap-dot" /><img src="/images/tutorial/click-pointer.svg" alt="" width="48" height="48" /></span>
   </>;
   return restaurantOpen && dialogHost ? createPortal(coach, dialogHost) : coach;
 }

@@ -144,7 +144,7 @@
 
 
 .tutorial-target{outline:3px solid var(--brand)!important;outline-offset:6px;border-radius:8px;scroll-margin-block:180px}
-.tutorial-coach{position:fixed;z-index:80;padding:0;background:#fff;border:2px solid var(--brand);border-radius:16px;box-shadow:0 10px 40px #0002;max-height:calc(100dvh - 32px);overflow:visible;color:var(--ink)}
+.tutorial-coach{position:absolute;z-index:80;padding:0;background:#fff;border:2px solid var(--brand);border-radius:16px;box-shadow:0 10px 40px #0002;max-height:calc(100dvh - 32px);overflow:visible;color:var(--ink)}
 .tutorial-coach-content{padding:20px;max-height:calc(100dvh - 36px);overflow:auto;border-radius:14px}
 .tutorial-coach .eyebrow{font-size:12px;margin:0 0 8px}
 .tutorial-coach h2{font-size:23px;line-height:1.2;margin:0 0 10px;letter-spacing:-.025em}
@@ -165,12 +165,18 @@
 @media(prefers-reduced-motion:no-preference){.demo-dot{animation:demo-pulse 1.6s ease-in-out infinite}}
 @keyframes demo-pulse{50%{opacity:.35}}
 .tutorial-skip{position:fixed;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:85;background:#fff;box-shadow:0 3px 14px #0002;min-height:44px}
-.tutorial-click-cue{position:fixed;z-index:82;width:48px;height:48px;pointer-events:none;filter:drop-shadow(0 2px 2px #fff)}
+.tutorial-click-cue{position:absolute;z-index:82;width:48px;height:48px;pointer-events:none;filter:drop-shadow(0 2px 2px #fff)}
 .tutorial-click-cue img{display:block;animation:tutorial-tap 1.8s ease-in-out infinite;transform-origin:4px 2px}
 .tutorial-click-ring{position:absolute;left:-9px;top:-11px;width:26px;height:26px;border:2px solid var(--brand);border-radius:50%;animation:tutorial-ripple 1.8s ease-out infinite}
 @keyframes tutorial-tap{0%,35%,100%{transform:translate(5px,7px) rotate(-12deg)}45%,60%{transform:translate(0,0) rotate(-12deg) scale(.9)}}
 @keyframes tutorial-ripple{0%,35%{opacity:0;transform:scale(.4)}45%{opacity:1;transform:scale(.5)}90%,100%{opacity:0;transform:scale(1.5)}}
 @media(max-width:950px){.tutorial-skip.with-navigation{bottom:calc(84px + env(safe-area-inset-bottom))}}
+.tutorial-tap-dot{display:none}
+/* Address suggestions open over the guide while someone is choosing, never under it. */
+.tutorial-target .location-suggestions{z-index:81}
+/* Touch screens get a tap instead of a mouse pointer: a dark fingertip dot with the same white edge and brand ripple. */
+@media(hover:none) and (pointer:coarse){.tutorial-click-cue img{display:none}.tutorial-tap-dot{display:block;position:absolute;left:-7px;top:-9px;width:22px;height:22px;border-radius:50%;background:#151515;border:2.5px solid #fff;box-shadow:0 1px 4px #0005;opacity:.85;animation:tutorial-press 1.8s ease-in-out infinite}}
+@keyframes tutorial-press{0%,35%,100%{transform:scale(1)}45%,60%{transform:scale(.72)}}
 @media(prefers-reduced-motion:reduce){.tutorial-click-cue{display:none}}
 
 .search-loading-screen{position:fixed;inset:0;z-index:70;background:#fffaf6;display:grid;place-items:center;padding:32px;overflow:auto;animation:search-screen-in .42s cubic-bezier(.2,.8,.2,1) both}
